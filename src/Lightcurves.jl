@@ -20,7 +20,8 @@ Rotational light curves and phase curves of small Solar System bodies (asteroids
   [`fetch_lcdb_member`](@ref), [`read_lcdb_summary`](@ref)).
 - CCD images: reduction ([`masterframe`](@ref), [`calibrate`](@ref)), star detection ([`findstars`](@ref)), centroids,
   aperture photometry ([`aperture`](@ref), [`instrumental_magnitude`](@ref)), FWHM, frame offsets and a simple plate
-  match ([`platematch`](@ref)); FITS reading ([`readfits`](@ref)) with `using FITSIO` (package extension).
+  match ([`platematch`](@ref)); FITS reading ([`readfits`](@ref)) with `using FITSIO` (package extension); SER videos
+  ([`SERFile`](@ref), [`read_ser`](@ref)) and differential photometry of frame series ([`sequence_photometry`](@ref)).
 - Plot recipes for Plots.jl: `plot(::PeriodFit)` (phased light curve, Minor Planet Bulletin style),
   `plot(::Vector{ALCDEFBlock})`, [`periodogramplot`](@ref), [`phasecurveplot`](@ref), [`splithalvesplot`](@ref),
   [`windowplot`](@ref).
@@ -35,7 +36,7 @@ using LinearAlgebra
 using Printf
 using Random
 using Statistics
-using Dates: Dates, DateTime
+using Dates: Dates, DateTime, Millisecond
 using Downloads
 using JSON
 using CodecZlib
@@ -50,6 +51,7 @@ include("io.jl")
 include("periodfit.jl")
 include("fetch.jl")
 include("photometry.jl")
+include("sequence.jl")
 include("recipes.jl")
 
 export gls, falc, falc_fit, spectral_window, frequency_grid, permutation_fap
@@ -65,6 +67,7 @@ export fetch_mpc_observations, fetch_mpc_photometry, fetch_horizons_geometry, pa
        read_alcdef_archive
 export readfits, robust_stats, masterframe, calibrate, findstars, centroid, aperture, instrumental_magnitude,
        fwhm_estimate, match_offset, platematch
+export SERFile, read_ser, ser_times, ser_seconds, sequence_photometry, running_median, relative_flux
 export periodogramplot, periodogramplot!, phasecurveplot, phasecurveplot!, splithalvesplot, splithalvesplot!,
        windowplot, windowplot!
 

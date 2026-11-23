@@ -106,6 +106,18 @@ match_offset
 platematch
 ```
 
+## Image sequences (occultations, SER videos)
+
+```@docs
+SERFile
+read_ser
+ser_times
+ser_seconds
+sequence_photometry
+running_median
+relative_flux
+```
+
 ## Plot recipes (Plots.jl)
 
 `plot(fit::PeriodFit; cycles=1, errorbars=true, residuals=false)` draws the phased light curve in the style of the Minor

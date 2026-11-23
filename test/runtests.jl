@@ -1,5 +1,5 @@
 using Lightcurves
-using Test, Random, Statistics
+using Test, Random, Statistics, Dates
 using RecipesBase
 using FITSIO                                           # loads the extension LightcurvesFITSIOExt
 RecipesBase.is_key_supported(::Symbol) = true          # normally provided by Plots.jl
@@ -305,6 +305,68 @@ end
         @test size(im) == (50, 60) && isapprox(im, img[1:50, 1:60]; rtol=1e-6) && h["DATE-OBS"] == "2025-09-23T01:02:03"
         @test masterframe([f, f]) ≈ im
     end
+end
+
+@testset "image sequences (SER, occultation photometry)" begin
+    # synthetic SER file: 16-bit mono 30×20, 4 frames, UTC trailer
+    nx, ny, nf = 30, 20, 4
+    frames = [UInt16.(reshape((1:nx*ny) .+ 1000k, nx, ny)) for k in 1:nf]
+    t0 = Dates.DateTime(2024, 8, 4, 18, 35, 18)
+    tick0 = Dates.value(t0 - Dates.DateTime(1, 1, 1)) * 10_000
+    ticks = [tick0 + Int64(k - 1) * 3_000_123 for k in 1:nf]          # 0.3000123 s cycle (100-ns resolution)
+    f = joinpath(mktempdir(), "test.ser")
+    open(f, "w") do io
+        write(io, codeunits("LUCAM-RECORDER")); write(io, Int32(0), Int32(0), Int32(0), Int32(nx), Int32(ny), Int32(16), Int32(nf))
+        for txt in ("Observer", "QHY174M", "Scope"); write(io, codeunits(txt), zeros(UInt8, 40 - ncodeunits(txt))); end
+        write(io, Int64(ticks[1]), Int64(ticks[1]))
+        for fr in frames; write(io, htol.(vec(fr))); end
+        write(io, ticks)
+    end
+    s = SERFile(f)
+    @test (s.nx, s.ny, s.depth, s.nframes) == (nx, ny, 16, nf) && s.instrument == "QHY174M" && s.date_utc == t0
+    @test read_ser(s, 3) == Float64.(frames[3]) && read_ser(f, 1)[2, 1] == 1002
+    @test ser_times(s)[1] == t0 && ser_times(s)[2] == t0 + Dates.Millisecond(300)
+    @test ser_seconds(s, t0) ≈ [0.0, 0.3000123, 0.6000246, 0.9000369] atol = 1e-9
+    @test_throws BoundsError read_ser(s, 5)
+    @test occursin("4 frames", sprint(show, s))
+    g = joinpath(dirname(f), "cut.ser"); write(g, read(f)[1:end-8nf])  # cut-out without trailer
+    @test isempty(SERFile(g).ticks) && isempty(ser_times(SERFile(g)))
+    bad = joinpath(dirname(f), "bad.ser"); write(bad, zeros(UInt8, 200))
+    @test_throws ErrorException SERFile(bad)
+
+    @test running_median([1.0, 9.0, 2.0, NaN, 3.0], 3) == [5.0, 2.0, 5.5, 2.5, 3.0]
+    @test_throws ArgumentError running_median([1.0], 0)
+
+    # synthetic occultation: a target dims to 30 % in frames 8–12, three references; the field drifts by 0.3 px per
+    # frame and jumps by (12, −7) px at frame 10
+    gs(x, y, x0, y0, F, σ) = F / (2π * σ^2) * exp(-((x - x0)^2 + (y - y0)^2) / (2σ^2))
+    rng = MersenneTwister(11)
+    N = 20
+    shift(k) = (0.3k + (k >= 10 ? 12.0 : 0.0), 0.2k - (k >= 10 ? 7.0 : 0.0))
+    target0 = (60.0, 60.0); refs0 = [(30.0, 30.0), (100.0, 40.0), (40.0, 100.0)]
+    depth(k) = 8 <= k <= 12 ? 0.3 : 1.0
+    function frame(k)
+        dx, dy = shift(k)
+        [100.0 + gs(i, j, target0[1] + dx, target0[2] + dy, 2e4 * depth(k), 1.5) +
+         sum(gs(i, j, x + dx, y + dy, 5e4, 1.5) for (x, y) in refs0) + 2randn(rng) for i in 1:160, j in 1:160]
+    end
+    imgs = [frame(k) for k in 0:N-1]
+    ph = sequence_photometry(k -> imgs[k], N, target0, refs0; radii=(4.0, 6.0), rin=9.0, rout=14.0, cr=4)
+    @test size(ph.flux) == (N, 2) && size(ph.rflux) == (N, 2, 3)
+    # without shift guesses the reference centroids cannot follow the 14-px jump
+    @test any(isnan, ph.flux[11:end, 1]) || maximum(abs.(ph.pos[11, :] .- (target0 .+ shift(10)))) > 2
+    # guesses from match_offset of detected stars
+    det(img) = [(s.x, s.y) for s in findstars(img; nsigma=10, fwhm=3)]
+    ref = det(imgs[1])
+    guess = reduce(vcat, [(o = match_offset(ref, det(imgs[k]); tol=2.0); [o.dx o.dy]) for k in 1:N])
+    ph = sequence_photometry(k -> imgs[k], N, target0, refs0; radii=(4.0, 6.0), rin=9.0, rout=14.0, cr=4, guess=guess)
+    @test all(k -> maximum(abs.(ph.pos[k, :] .- (target0 .+ shift(k - 1)))) < 0.1, 1:N)
+    base = [!(8 <= k - 1 <= 12) for k in 1:N]
+    rel, σrel = relative_flux(ph, 2; baseline=base)
+    @test isapprox(median(rel[.!base]), 0.3; atol=0.02) && σrel < 0.02
+    rel3, _ = relative_flux(ph, 2; baseline=base, smooth=5, refs=1:2)
+    @test median(rel3[.!base]) ≈ 0.3 atol = 0.03
+    @test_throws ArgumentError sequence_photometry(k -> imgs[k], N, target0, refs0; track=:none)
 end
 
 @testset "recipes" begin

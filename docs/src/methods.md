@@ -76,5 +76,13 @@ no extra dependency.
   differences; [`platematch`](@ref) solves an affine plate solution against catalogue tangent-plane coordinates by a
   grid search over rotation and flip at known scale, followed by a least-squares fit.
 
+- **Image sequences:** [`SERFile`](@ref) / [`read_ser`](@ref) read SER videos (format v3) with the per-frame UTC
+  timestamps of the trailer ([`ser_times`](@ref), [`ser_seconds`](@ref) at 100-ns resolution). [`sequence_photometry`](@ref)
+  measures a target and reference stars in every frame with several apertures; the target is placed from the median
+  offset of the references, so that it is measured at the right place while it fades (an occultation). Fields that
+  jump take approximate shifts from [`match_offset`](@ref). [`relative_flux`](@ref) divides by the reference sum,
+  optionally smoothed by a [`running_median`](@ref) (transparency drifts without the references' scintillation noise).
+  The result feeds Occultations.jl (`LightCurve`, timing and atmosphere fits).
+
 Not included: PSF fitting, image alignment by resampling, cosmic-ray rejection, WCS handling (use the header WCS or
 [`platematch`](@ref)).
