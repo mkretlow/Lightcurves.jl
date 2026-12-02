@@ -4,7 +4,7 @@ Julia package for rotational light curves and phase curves of small Solar System
 trans-Neptunian objects). Part of a Julia toolkit for the study of small bodies (with Occultations.jl, AstroPDM.jl, …).
 
 Version 0.1.0-DEV (rebuilt from scratch in November 2026; first release tag 0.1.0 planned before the light-curve inversion work). Light dependencies only (RecipesBase, JSON,
-CodecZlib and standard libraries; FITSIO as optional extension for FITS images); plots through Plots.jl recipes.
+CodecZlib and standard libraries; FITSIO as optional extension for FITS images, Parquet2 for Gaia DR4 tiles); plots through Plots.jl recipes.
 
 ## Features
 
@@ -17,6 +17,7 @@ CodecZlib and standard libraries; FITSIO as optional extension for FITS images);
 | Period fit | `fit_period` (period free, error from χ² curvature, one zero point per session) → `PeriodFit`; `lightcurve_fit`, `fourier_order_scan`, `phase_ephemeris`, `residuals` |
 | Files | `read_alcdef`, `write_alcdef`, `alcdef_table` (ALCDEF v2.3), `read_cdr` (CdR / CourbRot), `mpc_to_V` (MPC band corrections), `light_time_correct` |
 | Data access | `fetch_alcdef_archive` / `read_alcdef_archive` / `alcdef_archive_objects` (local ALCDEF archive), `fetch_lcdb_archive` (local LCDB zip), `fetch_mpc_photometry` (MPC), `observing_geometry` / `fetch_horizons_geometry` (JPL Horizons), `fetch_sbdb` (JPL SBDB), `fetch_alcdef` / `alcdef_sessions` (ALCDEF), `lcdb_entry`, `fetch_lcdb_member`, `read_lcdb_summary` (LCDB) |
+| Star catalogues | `fetch_catalog` (Gaia DR3, ATLAS-RefCat2, APASS DR9, UCAC4 via VizieR; Gaia DR4 via TAP or DZA HEALPix tiles with `using Parquet2`; mirror fallback, cached) → `StarCatalog`; `propagate` (proper motions), `standard_magnitude` (Johnson V/R from Gaia or PS1 bands) |
 | CCD images | `masterframe`, `calibrate`, `findstars`, `centroid`, `aperture`, `instrumental_magnitude`, `fwhm_estimate`, `match_offset`, `platematch`, `robust_stats`; `readfits` with `using FITSIO` (package extension) |
 | Plots (Plots.jl) | `plot(::PeriodFit)` (Minor Planet Bulletin style, optional residual panel), `plot(::Vector{ALCDEFBlock})`, `periodogramplot`, `phasecurveplot` (bands joint or per band), `splithalvesplot`, `windowplot` |
 

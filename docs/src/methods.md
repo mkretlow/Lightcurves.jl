@@ -75,6 +75,19 @@ no extra dependency.
 - **Registration:** [`match_offset`](@ref) finds the translation between frames by voting on pairwise star
   differences; [`platematch`](@ref) solves an affine plate solution against catalogue tangent-plane coordinates by a
   grid search over rotation and flip at known scale, followed by a least-squares fit.
+- **Star catalogues:** [`fetch_catalog`](@ref) returns comparison and reference stars from Gaia DR3
+  [GaiaDR3](@cite), Gaia DR4 [GaiaDR4doc](@cite) (TAP services, or HEALPix tiles of the DZA bulk mirror read with
+  `using Parquet2`), ATLAS-RefCat2 [Tonry2018](@cite), APASS DR9 [Henden2016](@cite) or UCAC4 [Zacharias2013](@cite)
+  as a [`StarCatalog`](@ref) with one set of field names; [`propagate`](@ref) moves the positions to the observation
+  epoch. [`standard_magnitude`](@ref) gives Johnson V and R from Gaia G, BP − RP [Riello2021](@cite) and Johnson B, V
+  and Cousins R from the Pan-STARRS1 g, r of RefCat2 [Tonry2012](@cite); APASS and UCAC4 provide B and V directly.
+  A check on a field at (180°, +10°) (2026-12-02, stars V = 11–15.5) gave median differences from APASS V of
+  +0.011 (Gaia), +0.026 (RefCat2) and +0.022 mag (UCAC4), scatter 0.015–0.019 mag; Gaia R − RefCat2 R = −0.003 mag
+  (scatter 0.025). RefCat2 is the deepest (to m ≈ 19) and most homogeneous choice for unfiltered or r-band
+  photometry; APASS and the APASS columns of UCAC4 stop at V ≈ 17 and saturate brighter than V ≈ 10.
+  Gaia DR4 G is fainter than DR3 G by 0.016 mag (G < 15) to 0.025 mag (G 18–19, red stars) (field 45°, −36°,
+  958 stars), so DR4 magnitudes use the DR4 relations (V − RP in BP − RP, R − RP in G − RP); with them DR4 V − DR3 V
+  = +0.007 mag (scatter 0.005), DR4 V − APASS V = +0.028 (0.024) and DR4 R − RefCat2 R = −0.007 mag (0.023).
 
 - **Image sequences:** [`SERFile`](@ref) / [`read_ser`](@ref) read SER videos (format v3) with the per-frame UTC
   timestamps of the trailer ([`ser_times`](@ref), [`ser_seconds`](@ref) at 100-ns resolution). [`sequence_photometry`](@ref)

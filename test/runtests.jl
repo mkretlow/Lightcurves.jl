@@ -2,6 +2,7 @@ using Lightcurves
 using Test, Random, Statistics, Dates
 using RecipesBase
 using FITSIO                                           # loads the extension LightcurvesFITSIOExt
+using Parquet2                                         # loads the extension LightcurvesParquet2Ext
 RecipesBase.is_key_supported(::Symbol) = true          # normally provided by Plots.jl
 
 @testset "Lightcurves" begin
@@ -378,12 +379,100 @@ end
     @test length(RecipesBase.apply_recipe(Dict{Symbol,Any}(), bl)) == 1
 end
 
+@testset "star catalogues (offline)" begin
+    hdr = "#\n#Table\tI_322A_out:\n#Column\tRAJ2000\n"
+    ucac = hdr * "\nRAJ2000\tDEJ2000\tpmRA\tpmDE\tf.mag\ta.mag\te_a.mag\tBmag\te_Bmag\tVmag\te_Vmag\n" *
+           "deg\tdeg\tmas/yr\tmas/yr\tmag\tmag\tmag\tmag\tcmag\tmag\tcmag\n-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\n" *
+           "180.0289883\t+10.0155809\t -6.1\t -15.3\t13.523\t13.4\t 0.14\t16.990\t 9\t16.430\t 1\n" *
+           "180.0464953\t+10.0673773\t\t\t14.873\t\t\t      \t  \t16.777\t12\n"
+    c = Lightcurves._parse_catalog(:ucac4, ucac)
+    @test c isa StarCatalog && length(c) == 2 && c.epoch == 2000.0
+    @test c.mag["V"] ≈ [16.430, 16.777] && c.err["V"] ≈ [0.01, 0.12]          # UCAC4 errors in centimag
+    @test isnan(c.mag["B"][2]) && all(isnan, c.mag["g"])                     # blank / column not requested
+    @test c.pmra == [-6.1, 0.0] && c.pmdec == [-15.3, 0.0]
+    @test standard_magnitude(c, "V")[1] ≈ c.mag["V"]
+    @test_throws ArgumentError standard_magnitude(c, "R")
+    @test length(c[[2]]) == 1 && c[c.mag["V"] .> 16.5].ra == [180.0464953]
+    # empty result: VizieR sends no header line
+    @test length(Lightcurves._parse_catalog(:apass, hdr)) == 0
+    @test_throws ArgumentError Lightcurves._parse_catalog(:apass, "#no table")
+    # proper motion: 10 yr of 100 mas/yr in Dec and 100 mas/yr (μα cos δ) in RA at δ = 60°
+    g = StarCatalog(:gaia, 2016.0, [10.0], [60.0], [100.0], [100.0],
+                    Dict("G" => [12.0], "BP" => [12.5], "RP" => [11.5]), Dict("G" => [0.001], "BP" => [0.01], "RP" => [0.01]))
+    gp = propagate(g, 2451545.0 + 26 * 365.25)                               # J2026.0
+    @test gp.epoch ≈ 2026.0 && gp.dec[1] ≈ 60.0 + 1 / 3600 && gp.ra[1] ≈ 10.0 + 2 / 3600
+    # Gaia → Johnson (Riello et al. 2021): BP−RP = 1 → G − V = −0.02704 + 0.01424 − 0.2156 + 0.01426
+    V, eV = standard_magnitude(g, "V")
+    @test V[1] ≈ 12.0 + 0.02704 - 0.01424 + 0.2156 - 0.01426 && 0.030 < eV[1] < 0.04
+    R, _ = standard_magnitude(g, "R"); @test R[1] ≈ 12.0 - (-0.02275 + 0.3961 - 0.1243 - 0.01396 + 0.003775)
+    g.mag["BP"][1] = 18.0; @test isnan(standard_magnitude(g, "V")[1][1])     # BP−RP outside the valid range
+    # ATLAS (PS1) → V agrees with ps1_to_V
+    a = StarCatalog(:atlas, 2015.5, [0.0], [0.0], [0.0], [0.0], Dict("g" => [15.6], "r" => [15.0], "G" => [15.1]),
+                    Dict("g" => [0.01], "r" => [0.01], "G" => [0.001]))
+    @test standard_magnitude(a, "V")[1][1] ≈ ps1_to_V(15.0, 0.6)[1]
+    @test standard_magnitude(a, "G")[1] == [15.1]
+    @test_throws ArgumentError fetch_catalog(:nosuch, 0.0, 0.0, 0.1)
+    @test_throws ArgumentError fetch_catalog(:apass, 0.0, 0.0, 0.1; band="z")
+end
+
+@testset "Gaia DR4 (offline: TAP CSV, HEALPix, DZA tiles)" begin
+    L = Lightcurves
+    csv = "ra,dec,pmra,pmdec,phot_g_mean_mag,phot_g_mean_flux_over_error,phot_bp_mean_mag,phot_bp_mean_flux_over_error," *
+          "phot_rp_mean_mag,phot_rp_mean_flux_over_error,ref_epoch\n" *
+          "45.0,-36.0,10.0,-5.0,12.0,1085.7,12.5,500,11.5,400,2017.5\n45.1,-36.1,,,18.0,10.857,,,,,2017.5\n"
+    c = L._parse_catalog(:gaiadr4, csv)
+    @test length(c) == 2 && c.epoch == 2017.5 && c.pmra == [10.0, 0.0]
+    @test c.err["G"] ≈ [0.001, 0.1] && isnan(c.mag["BP"][2])
+    # DR4 relations (Gaia DR4 documentation Table 5.3)
+    V, eV = standard_magnitude(c, "V")
+    @test V[1] ≈ 11.5 - 0.00035 + 0.72659 + 0.06687 && isnan(V[2]) && 0.03 <= eV[1] < 0.031
+    R, _ = standard_magnitude(c, "R"); y = 0.5
+    @test R[1] ≈ 11.5 + evalpoly(y, (-0.00026, 0.53442, 0.02300, -0.16829, 0.38022))
+    q = L._adql(L._CATALOGS[:gaiadr4], 45.0, -36.0, 0.2, "phot_g_mean_mag", 17, 100)
+    @test startswith(q, "SELECT TOP 100 ra, dec, pmra") && occursin("FROM gaiadr4.gaia_source", q) &&
+          occursin("phot_g_mean_mag < 17.000", q) && endswith(q, "ORDER BY phot_g_mean_mag")
+    # HEALPix level 12 = source_id >> 35 (stars of DZA tile 8300)
+    for (ra, dec, sid) in ((45.00232346957906, -41.78901169007269, 5044031582655077376),
+                           (45.430264921466545, -40.14030456757702, 5044269803017541888),
+                           (42.10467130554008, -36.50592832121141, 5049038762904238592))
+        @test L._healpix_nest(12, ra, dec) == sid >> 35
+    end
+    @test L._healpix_nest(0, 0.0, 0.0) == 4 && L._healpix_nest(0, 45.0, 60.0) == 0 && L._healpix_nest(0, 45.0, -60.0) == 8
+    @test startswith(L._healpix_digits(45.0, -36.0), "8300")
+    @test L._dza_tiles(45.0, -36.0, 0.2, ["000", "8300", "8301", "831"]) == ["8300"]
+    # DZA cone search with Parquet files written by Parquet2 (extension), no network
+    mktempdir() do dir
+        withenv("LIGHTCURVES_DATA" => joinpath(dir, "data"), "LIGHTCURVES_CACHE" => joinpath(dir, "cache")) do
+            mkpath(joinpath(dir, "cache", "catalogs"))
+            write(joinpath(dir, "cache", "catalogs", "dza-healpix-tiles.csv"),
+                  "region,min_source_id,max_source_id\nregion=8300,1,2\nregion=8301,3,4\n")
+            tiledir = mkpath(joinpath(dir, "data", "gaiadr4", "8300"))
+            n = 50
+            tab = (ra = 45.0 .+ range(-0.3, 0.3; length=n), dec = fill(-36.0, n), pmra = zeros(n), pmdec = zeros(n),
+                   phot_g_mean_mag = collect(range(18.0, 10.0; length=n)), phot_g_mean_flux_over_error = fill(1000.0, n),
+                   phot_bp_mean_mag = collect(range(18.4, 10.4; length=n)), phot_bp_mean_flux_over_error = fill(500.0, n),
+                   phot_rp_mean_mag = collect(range(17.5, 9.5; length=n)), phot_rp_mean_flux_over_error = fill(500.0, n),
+                   ref_epoch = fill(2017.5, n), source_id = collect(1:n))
+            Parquet2.writefile(joinpath(tiledir, "t.parquet"), tab)
+            cz = fetch_catalog(:gaiadr4, 45.0, -36.0, 0.1; magmax=15, service=:dza)
+            inside = abs.(tab.ra .- 45.0) .* cosd(36.0) .<= 0.1
+            @test length(cz) == count(inside .& (tab.phot_g_mean_mag .< 15))
+            @test issorted(cz.mag["G"]) && all(<(15), cz.mag["G"]) && cz.epoch == 2017.5
+            @test count(startswith("gaiadr4_"), readdir(joinpath(dir, "cache", "catalogs"))) == 1
+        end
+    end
+end
+
 if get(ENV, "LIGHTCURVES_NETWORK_TESTS", "false") == "true"
     @testset "network (opt-in)" begin
         ph = fetch_mpc_photometry("612533"); @test length(ph.jd) > 100
         @test fetch_sbdb("612533")["phys"]["H"].value !== nothing
         @test length(alcdef_sessions("1486")) >= 5
         @test get(lcdb_entry("1486"), "Period", "") == "4.566"
+        for n in (:gaia, :atlas, :apass, :ucac4)   # (:gaiadr4: ESA TAP overloaded at the DR4 release, not tested here)
+            c = fetch_catalog(n, 180.0, 10.0, 0.1; magmax=16, cache=false)
+            @test 5 < length(c) < 500 && all(isfinite, standard_magnitude(c, "V")[1][1:3])
+        end
     end
 end
 

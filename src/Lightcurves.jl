@@ -20,13 +20,15 @@ Rotational light curves and phase curves of small Solar System bodies (asteroids
   [`fetch_lcdb_member`](@ref), [`read_lcdb_summary`](@ref)).
 - CCD images: reduction ([`masterframe`](@ref), [`calibrate`](@ref)), star detection ([`findstars`](@ref)), centroids,
   aperture photometry ([`aperture`](@ref), [`instrumental_magnitude`](@ref)), FWHM, frame offsets and a simple plate
-  match ([`platematch`](@ref)); FITS reading ([`readfits`](@ref)) with `using FITSIO` (package extension); SER videos
+  match ([`platematch`](@ref)); star catalogues for comparison stars (Gaia DR3/DR4, ATLAS-RefCat2, APASS DR9, UCAC4:
+  [`fetch_catalog`](@ref), [`standard_magnitude`](@ref)); FITS reading ([`readfits`](@ref)) with `using FITSIO` (package extension); SER videos
   ([`SERFile`](@ref), [`read_ser`](@ref)) and differential photometry of frame series ([`sequence_photometry`](@ref)).
 - Plot recipes for Plots.jl: `plot(::PeriodFit)` (phased light curve, Minor Planet Bulletin style),
   `plot(::Vector{ALCDEFBlock})`, [`periodogramplot`](@ref), [`phasecurveplot`](@ref), [`splithalvesplot`](@ref),
   [`windowplot`](@ref).
 
-Light dependencies only (RecipesBase, JSON, CodecZlib and standard libraries). PDM: package AstroPDM.jl.
+Light dependencies only (RecipesBase, JSON, CodecZlib and standard libraries; FITSIO and Parquet2 as package
+extensions). PDM: package AstroPDM.jl.
 
 Author: Mike Kretlow <mike@kretlow.de>
 """
@@ -40,6 +42,7 @@ using Dates: Dates, DateTime, Millisecond
 using Downloads
 using JSON
 using CodecZlib
+using Tar
 using RecipesBase
 
 include("stats.jl")
@@ -51,6 +54,7 @@ include("io.jl")
 include("periodfit.jl")
 include("fetch.jl")
 include("photometry.jl")
+include("catalogs.jl")
 include("sequence.jl")
 include("recipes.jl")
 
@@ -67,6 +71,7 @@ export fetch_mpc_observations, fetch_mpc_photometry, fetch_horizons_geometry, pa
        read_alcdef_archive
 export readfits, robust_stats, masterframe, calibrate, findstars, centroid, aperture, instrumental_magnitude,
        fwhm_estimate, match_offset, platematch
+export StarCatalog, fetch_catalog, propagate, standard_magnitude, VIZIER_MIRRORS, GAIA_TAP_SERVICES, DZA_GAIA_URL
 export SERFile, read_ser, ser_times, ser_seconds, sequence_photometry, running_median, relative_flux
 export periodogramplot, periodogramplot!, phasecurveplot, phasecurveplot!, splithalvesplot, splithalvesplot!,
        windowplot, windowplot!

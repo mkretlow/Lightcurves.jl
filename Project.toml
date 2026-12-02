@@ -13,12 +13,15 @@ Printf = "de0858da-6303-5e67-8744-51eddeeeb8d7"
 Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
 RecipesBase = "3cdcf5f2-1ef4-517c-9805-6587b60abb01"
 Statistics = "10745b16-79ce-11e8-11f9-7d13ad32a3b2"
+Tar = "a4e569a6-e804-4fa4-b0f3-eef7a1d5b13e"
 
 [weakdeps]
 FITSIO = "525bcba6-941b-5504-bd06-fd0dc1a4d2eb"
+Parquet2 = "98572fba-bba0-415d-956f-fa77e587d26d"
 
 [extensions]
 LightcurvesFITSIOExt = "FITSIO"
+LightcurvesParquet2Ext = "Parquet2"
 
 [compat]
 CodecZlib = "0.7"
@@ -27,15 +30,18 @@ Downloads = "1"
 FITSIO = "0.16, 0.17"
 JSON = "0.21, 1"
 LinearAlgebra = "1"
+Parquet2 = "0.2"
 Printf = "1"
 Random = "1"
 RecipesBase = "1"
 Statistics = "1"
+Tar = "1"
 julia = "1.10"
 
 [extras]
 FITSIO = "525bcba6-941b-5504-bd06-fd0dc1a4d2eb"
+Parquet2 = "98572fba-bba0-415d-956f-fa77e587d26d"
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 
 [targets]
-test = ["Test", "FITSIO"]
+test = ["Test", "FITSIO", "Parquet2"]

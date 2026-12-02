@@ -106,6 +106,18 @@ match_offset
 platematch
 ```
 
+## Star catalogues
+
+```@docs
+StarCatalog
+fetch_catalog
+propagate
+standard_magnitude
+VIZIER_MIRRORS
+GAIA_TAP_SERVICES
+DZA_GAIA_URL
+```
+
 ## Image sequences (occultations, SER videos)
 
 ```@docs
