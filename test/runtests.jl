@@ -383,7 +383,7 @@ end
                 '8' => (".###.", "#...#", "#...#", ".###.", "#...#", "#...#", ".###."),
                 '9' => (".###.", "#...#", "#...#", ".####", "....#", "...#.", ".##.."))
     rng = MersenneTwister(7)
-    nx, ny = 200, 80
+    nx, ny = 200, 140
     hmsx = (5, 27, 49, 71, 93, 115); fx = (5, 27, 49)
     # draw digit d into rows of parity `par` (0: rows 1, 3, …; 1: rows 2, 4, …) of the 28-row cell at (x0, y0)
     function draw!(img, d, x0, y0, par)
@@ -410,6 +410,10 @@ end
         for (c, x) in zip(h, hmsx); draw!(img, c, x, 41, 0); end
         for (c, x) in zip(msE, fx); draw!(img, c, x + 130, 41, 0); end     # E stamp, top rows
         for (c, x) in zip(msO, fx); draw!(img, c, x + 130, 5, 1); end      # O stamp, bottom rows
+        amp = 30 <= k <= 32 ? 0.0 : 150.0                                  # star, occulted in frames 30–32
+        for y in 90:110, x in 90:110
+            img[x, y] = UInt8(min(255, img[x, y] + round(Int, amp * exp(-((x - 100.3)^2 + (y - 100.6)^2) / (2 * 2.0^2)))))
+        end
         push!(frames, img)
     end
     fmt = VTIFormat([VTIStamp(vcat([(x, 41, 20, 28) for x in hmsx], [(x + 130, 41, 20, 28) for x in fx]), "hhmmssfff";
@@ -465,7 +469,304 @@ end
             @test seen == 5:9
             ov2 = vti_extract(v, fmt; frames=1:20)
             @test vti_read(ov2, tp).t[:, 1] ≈ st.t[1:20, 1]
+            # one-pass light curve: fields, OCR, time base, photometry (star at field position (100.3, 50.3))
+            open(raw, "w") do io; for k in 1:60; write(io, frames[k]); end; end
+            run(`ffmpeg -v error -y -f rawvideo -pix_fmt gray -s $(nx)x$(ny) -r 25 -i $raw -c:v rawvideo -pix_fmt gray $avi`)
+            v = VideoFile(avi)
+            seenk = Int[]
+            lcv = video_lightcurve(v, fmt; labels=Dict(1 => join(txt(tf[1]), '.'), 60 => join(txt(tf[60]), '.')),
+                                   target=(100.0, 50.0), radii=(4.0,), rin=7.0, rout=10.0, window=21,
+                                   onframe=(k, img) -> push!(seenk, k))
+            @test seenk == 1:60 && length(lcv.t) == 120 && lcv.field[1:4] == [1, 2, 1, 2]
+            @test lcv.t[1:2:end] ≈ lcv.timebase.t && lcv.t[2:2:end] ≈ lcv.timebase.t .+ lcv.timebase.period / 2
+            @test all(abs.(lcv.t[1:2:end] .- tf[1:60]) .< 0.0015)
+            occ = 30 .<= lcv.frame .<= 32
+            @test maximum(lcv.flux[occ]) < 0.1 && minimum(lcv.flux[.!occ]) > 0.8
+            @test all(abs.(lcv.x[.!occ] .- 100.3) .< 0.3)
+            csv = joinpath(dir, "lc.csv")
+            write_video_lightcurve(csv, lcv; date=Date(2022, 4, 27))
+            ls = readlines(csv)
+            @test length(ls) == 123 && startswith(ls[4], "1,1,") && occursin("2022-04-27T22:13:14.4", ls[4])
+            lcv2 = video_lightcurve(v, fmt; templates=lcv.templates, target=(100.0, 50.0), radii=(4.0,), rin=7.0,
+                                    rout=10.0, fields=false, frames=11:20)
+            @test length(lcv2.t) == 10 && lcv2.frame == 11:20 && lcv2.t ≈ lcv.timebase.t[11:20]
+            @test_throws ArgumentError video_lightcurve(v, fmt; target=(1.0, 1.0))
         end
+    end
+end
+
+# --- ADV test helpers: ports of the reference encoders (ADVCore quicklz.c level 1, Compressor.cpp/RangeCoder.cpp) and
+#     a minimal ADV v2 writer following the FSTF/ADV 2.1 specification
+function qlz_compress_test(src0::Vector{UInt8})
+    sz = length(src0); src = vcat(src0, zeros(UInt8, 16)); base = sz < 216 ? 3 : 9
+    dst = zeros(UInt8, sz + 400 + base)
+    rd3(i) = UInt32(src[i]) | UInt32(src[i+1]) << 8 | UInt32(src[i+2]) << 16
+    w!(v, at, n) = for j in 0:n-1; dst[base+at+j] = UInt8((v >> (8j)) & 0xff); end
+    hf(i) = ((i >> 12) ⊻ i) & 0x00000fff
+    off = zeros(Int, 4096); cache = zeros(UInt32, 4096)
+    same(p, n) = (while n > 0 && src[p+n] == src[p]; n -= 1; end; n == 0)
+    lastbyte = sz; lastms = sz - 10
+    s = 1; cp = 1; d = 5; cw = UInt32(1) << 31; fetch = UInt32(0); lits = 0; fail = false
+    s <= lastms && (fetch = rd3(s))
+    while s <= lastms
+        if cw & 1 == 1
+            if s > 1 + (sz >> 1) && (d - 1) > (s - 1) - ((s - 1) >> 5)
+                fail = true; break
+            end
+            w!((cw >> 1) | UInt32(1) << 31, cp, 4); cp = d; d += 4; cw = UInt32(1) << 31; fetch = rd3(s)
+        end
+        h = hf(fetch); cached = fetch ⊻ cache[h+1]; cache[h+1] = fetch
+        ooff = off[h+1]; off[h+1] = s - 1
+        if cached == 0 && ooff != 0 && ((s - 1) - ooff > 2 || (s - 1 == ooff + 1 && lits >= 3 && s > 4 && same(s - 3, 6)))
+            o = ooff + 1; hh = h << 4
+            if src[o+3] != src[s+3]
+                cw = (cw >> 1) | UInt32(1) << 31; w!(UInt32(1) | hh, d, 2); s += 3; d += 2
+            else
+                old = s; cw = (cw >> 1) | UInt32(1) << 31; s += 4
+                if src[o+(s-old)] == src[s]
+                    s += 1
+                    if src[o+(s-old)] == src[s]
+                        rem = min(sz - s + 2, 255); s += 1
+                        while src[o+(s-old)] == src[s] && s - old < rem; s += 1; end
+                    end
+                end
+                ml = s - old
+                ml < 18 ? (w!(UInt32(ml - 2) | hh, d, 2); d += 2) : (w!(UInt32(ml) << 16 | hh, d, 3); d += 3)
+            end
+            fetch = rd3(s); lits = 0
+        else
+            lits += 1; dst[base+d] = src[s]; s += 1; d += 1; cw >>= 1
+            fetch = (fetch >> 8 & 0xffff) | UInt32(src[s+2]) << 16
+        end
+    end
+    if !fail
+        while s <= lastbyte
+            if cw & 1 == 1
+                w!((cw >> 1) | UInt32(1) << 31, cp, 4); cp = d; d += 4; cw = UInt32(1) << 31
+            end
+            if s <= lastbyte - 3
+                f = rd3(s); h = hf(f); off[h+1] = s - 1; cache[h+1] = f
+            end
+            dst[base+d] = src[s]; s += 1; d += 1; cw >>= 1
+        end
+        while cw & 1 != 1; cw >>= 1; end
+        w!((cw >> 1) | UInt32(1) << 31, cp, 4)
+    end
+    comp = !fail
+    r = comp ? base + max(d - 1, 9) : base + sz
+    comp || (dst[base+1:base+sz] .= src0)
+    out = dst[1:r]
+    if base == 3
+        out[1] = UInt8(comp); out[2] = UInt8(r & 0xff); out[3] = UInt8(sz & 0xff)
+    else
+        out[1] = 0x02 | UInt8(comp)
+        for j in 0:3; out[2+j] = UInt8((r >> 8j) & 0xff); out[6+j] = UInt8((sz >> 8j) & 0xff); end
+    end
+    out[1] |= 0x04 | 0x40
+    return out
+end
+
+function lagarith16_compress_test(sym::Vector{UInt16})
+    n = length(sym); FB = 20; tot = 1 << FB
+    fr = zeros(Int, 65536); for v in sym; fr[Int(v)+1] += 1; end
+    ent = [(max(1, floor(Int, fr[a] * tot / n + 0.5)), a - 1) for a in 1:65536 if fr[a] > 0]
+    sort!(ent; by=e -> -e[1])
+    pr = [e[1] for e in ent]; vals = [e[2] for e in ent]; ne = length(ent); nt = sum(pr)
+    if nt > tot
+        pos = ne
+        while nt > tot
+            while pr[pos] == 1; pos -= 1; end
+            a = pos
+            while nt > tot && a >= 1; pr[a] -= 1; nt -= 1; a -= 1; end
+        end
+    else
+        while nt < tot
+            for a in 1:ne; nt == tot && break; pr[a] += 1; nt += 1; end
+        end
+    end
+    cum = zeros(Int, 65536); prob = zeros(Int, 65536); low = 0
+    for a in 1:ne; cum[vals[a]+1] = low; prob[vals[a]+1] = pr[a]; low += pr[a]; end
+    out = UInt8[]
+    ws(v) = (push!(out, UInt8(v & 0xff)); push!(out, UInt8((v >> 8) & 0xff)))
+    ws(ne - 1); for v in vals; ws(v); end
+    if ne > 1
+        bits = Bool[]; maxv = 1 << (FB - 1)
+        for p in pr
+            maxv <= 1 && continue
+            nm = 0; a = 1
+            while a <= maxv; push!(bits, (p & a) != 0); (p & a) != 0 && (nm = a); a <<= 1; end
+            maxv = nm
+        end
+        for i in 1:8:length(bits)
+            push!(out, UInt8(sum((bits[j] ? 1 : 0) << (j - i) for j in i:min(i + 7, length(bits)))))
+        end
+        rc = UInt8[]
+        lw = UInt32(0); rg = UInt32(0x80000000)
+        carry!() = (p = length(rc); while rc[p] == 0xff; rc[p] = 0x00; p -= 1; end; rc[p] += 0x01)
+        for v in sym
+            rg >>= FB; lw += rg * UInt32(cum[Int(v)+1]); rg *= UInt32(prob[Int(v)+1])
+            if rg <= 0x00800000
+                (lw & 0x80000000) != 0 && carry!()
+                while true
+                    rg <<= 8; push!(rc, UInt8((lw >> 23) & 0xff)); lw <<= 8; lw &= 0x7fffffff
+                    rg > 0x00800000 && break
+                end
+            end
+        end
+        (lw & 0x80000000) != 0 && carry!()
+        append!(rc, UInt8.([(lw >> 23) & 0xff, (lw >> 15) & 0xff, (lw >> 7) & 0xff, (lw << 1) & 0xff]))
+        prev = UInt32(0)
+        for i in eachindex(rc)
+            tv = UInt32(rc[i]); bit = tv & 1; tv = (tv + prev) >> 1; rc[i] = UInt8(tv & 0xff); prev = bit << 8
+        end
+        append!(out, rc)
+    end
+    length(out) >= 2n && return vcat(zeros(UInt8, 8), reinterpret(UInt8, htol.(sym)))
+    return out
+end
+
+# ADV v2 file: layouts = [(id, layout, compression, bpp)], frames = [(image::Matrix{UInt16}, layoutid, utc_ns, expo_ns,
+# tags::Vector{Pair{Int,Any}})], status = [(name, type)]
+function write_adv_test(path, W, H, bpp, layouts, frames, status; byteorder="LITTLE-ENDIAN", rois=Dict{Int,Any}(), index=true)
+    io = IOBuffer()
+    wstr(s) = (write(io, UInt16(sizeof(s))); write(io, s))
+    write(io, UInt32(0x46545346), UInt8(2), UInt32(0), Int64(0), Int64(0), Int64(0), UInt8(2))
+    smeta_pos = Int[]
+    for (nm, n) in (("MAIN", length(frames)), ("CALIBRATION", 0))
+        wstr(nm); write(io, UInt32(n), Int64(10_000_000), UInt32(1)); push!(smeta_pos, position(io)); write(io, Int64(0))
+    end
+    write(io, UInt8(2)); wstr("IMAGE"); ipos = position(io); write(io, Int64(0)); wstr("STATUS"); spos = position(io); write(io, Int64(0))
+    m1 = position(io); write(io, UInt8(1)); wstr("Name1"); wstr("Христо")
+    m2 = position(io); write(io, UInt8(0))
+    ih = position(io)
+    write(io, UInt8(2), UInt32(W), UInt32(H), UInt8(bpp), UInt8(length(layouts)))
+    for (id, lt, cp, lb) in layouts
+        tags = ["DATA-LAYOUT" => lt, "SECTION-DATA-COMPRESSION" => cp]
+        if haskey(rois, id)
+            push!(tags, "ROI-COUNT" => string(length(rois[id])))
+            for (i, (l, tp, w, h)) in enumerate(rois[id])
+                append!(tags, ["ROI-LEFT-$(i-1)" => string(l), "ROI-TOP-$(i-1)" => string(tp), "ROI-WIDTH-$(i-1)" => string(w), "ROI-HEIGHT-$(i-1)" => string(h)])
+            end
+        end
+        write(io, Int8(id), UInt8(2), UInt8(lb), UInt8(length(tags))); for (k, v) in tags; wstr(k); wstr(v); end
+    end
+    itags = ["IMAGE-BYTE-ORDER" => byteorder, "IMAGE-BITPIX" => string(bpp)]
+    write(io, UInt8(length(itags))); for (k, v) in itags; wstr(k); wstr(v); end
+    sh = position(io)
+    write(io, UInt8(2), Int64(1_000_000), UInt8(length(status))); for (nm, ty) in status; wstr(nm); write(io, UInt8(ty)); end
+    sysm = position(io); write(io, UInt32(2)); wstr("RECORDER-SOFTWARE"); wstr("Lightcurves.jl test"); wstr("OBSERVER"); wstr("Test")
+    idx = Tuple{Int64,Int64,UInt32}[]
+    for (fi, (img, lid, utc, expo, tags)) in enumerate(frames)
+        lay = only(l for l in layouts if l[1] == lid)
+        px = haskey(rois, lid) ? reduce(vcat, [vec(img[l+1:l+w, tp+1:tp+h]) for (l, tp, w, h) in rois[lid]]) : vec(img)
+        raw = if lay[4] == 16
+            bo = byteorder == "BIG-ENDIAN" ? hton : htol
+            Vector{UInt8}(reinterpret(UInt8, bo.(px)))
+        elseif lay[4] == 12
+            b = UInt8[]
+            for i in 1:2:length(px)
+                p1, p2 = px[i], px[i+1]
+                push!(b, UInt8((p1 >> 4) & 0xff), UInt8(((p1 << 4) & 0xf0) + ((p2 >> 8) & 0x0f)), UInt8(p2 & 0xff))
+            end
+            b
+        else
+            UInt8.(px)
+        end
+        data = lay[3] == "QUICKLZ" ? qlz_compress_test(raw) :
+               lay[3] == "LAGARITH16" ? lagarith16_compress_test(Vector{UInt16}(reinterpret(UInt16, raw)) .|> ltoh) : raw
+        st = IOBuffer(); write(st, Int64(utc), UInt32(expo), UInt8(length(tags)))
+        for (tid, v) in tags
+            write(st, UInt8(tid - 1)); v isa AbstractString ? (write(st, UInt16(sizeof(v))); write(st, v)) : write(st, v)
+        end
+        sb = take!(st)
+        off = position(io)
+        t0 = 1_000_000 + 400_000 * (fi - 1)
+        write(io, UInt32(0xEE0122FF), UInt8(0), Int64(t0), Int64(t0 + 400_000), UInt32(length(data) + 2), Int8(lid), UInt8(0))
+        write(io, data); write(io, UInt32(length(sb))); write(io, sb)
+        push!(idx, (Int64(t0 - 1_000_000), Int64(off), UInt32(position(io) - off - 4)))
+    end
+    ixp = position(io)
+    write(io, UInt8(2), UInt32(9), UInt32(13 + 20length(idx)), UInt32(length(idx)))
+    for (e, o, n) in idx; write(io, e, o, n); end
+    write(io, UInt32(0))
+    um = position(io); write(io, UInt32(1)); wstr("NOTE"); wstr("user tag")
+    buf = take!(io)
+    put64!(at, v) = (buf[at+1:at+8] .= reinterpret(UInt8, [htol(Int64(v))]))
+    put64!(9, index ? ixp : 0); put64!(0x11, sysm); put64!(0x19, um)
+    put64!(smeta_pos[1], m1); put64!(smeta_pos[2], 0); put64!(ipos, ih); put64!(spos, sh)
+    write(path, buf)
+    return path
+end
+
+@testset "ADV files (format 2): container, layouts, QuickLZ, LAGARITH16" begin
+    W, H, N = 64, 48, 5
+    pix(x, y, k, mx) = UInt16((x * 37 + y * 101 + k * 977 + (x * y) % 13 + ((x ÷ 8 + y ÷ 8) % 2) * 300) % (mx + 1))
+    imgs(mx) = [[pix(x - 1, y - 1, k - 1, mx) for x in 1:W, y in 1:H] for k in 1:N]
+    status = [("SystemTime", 3), ("Gain", 4), ("TrackedSatellites", 0), ("Error", 5)]
+    utc0 = 388_281_600 * 1_000_000_000 + 123_456_789          # 2022-04-22T00:00:00.123456789 (ns since 2010)
+    # LAGARITH16 and QuickLZ on their own: random-ish and constant data, short and long blocks
+    rng = MersenneTwister(3)
+    for data in (rand(rng, UInt16(0):UInt16(40), 3000), fill(UInt16(77), 500), UInt16.(1:2000) .% UInt16(7))
+        @test lagarith16_decompress(lagarith16_compress_test(data), length(data)) == data
+    end
+    @test lagarith16_decompress(vcat(zeros(UInt8, 8), reinterpret(UInt8, UInt16[1, 2, 3])), 3) == UInt16[1, 2, 3]
+    for data in (UInt8.(rand(rng, 0:3, 5000)), rand(rng, UInt8, 300), UInt8.(collect(1:100)), repeat(UInt8[1, 2, 3, 4, 5], 400),
+                 UInt8[7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7])
+        @test qlz_decompress(qlz_compress_test(data)) == data
+    end
+    mktempdir() do dir
+        cases = [(16, (1, "FULL-IMAGE-RAW", "UNCOMPRESSED", 16)), (16, (2, "FULL-IMAGE-RAW", "LAGARITH16", 16)),
+                 (16, (3, "FULL-IMAGE-RAW", "QUICKLZ", 16)), (8, (5, "FULL-IMAGE-RAW", "UNCOMPRESSED", 8)),
+                 (8, (6, "FULL-IMAGE-RAW", "QUICKLZ", 8)), (8, (7, "FULL-IMAGE-RAW", "LAGARITH16", 8)),
+                 (12, (8, "12BIT-IMAGE-PACKED", "UNCOMPRESSED", 12)), (12, (9, "12BIT-IMAGE-PACKED", "LAGARITH16", 12)),
+                 (12, (10, "12BIT-IMAGE-PACKED", "QUICKLZ", 12))]
+        for (bpp, lay) in cases
+            ims = imgs((1 << bpp) - 1)
+            frames = [(ims[k], lay[1], utc0 + 40_000_000 * (k - 1), 40_000_000,
+                       Any[1 => Int64(utc0 + 5_000_000), 2 => Float32(2.5 + k), 3 => Int8(6 + k)]) for k in 1:N]
+            push!(frames[3][5], 4 => "test error")
+            f = write_adv_test(joinpath(dir, "l$(lay[1]).adv"), W, H, bpp, [lay], frames, status)
+            a = ADVFile(f)
+            @test (a.nx, a.ny, a.bpp, a.nframes, a.ncalibration, a.version) == (W, H, bpp, N, 0, 2)
+            @test a.layouts[lay[1]].compression == lay[3] && a.clock == 1e7 && a.utc_accuracy ≈ 1e-3
+            @test a.metadata["RECORDER-SOFTWARE"] == "Lightcurves.jl test" && a.user_metadata["NOTE"] == "user tag"
+            @test a.stream_metadata[1]["Name1"] == "Христо"
+            ok = true
+            for k in 1:N
+                r = read_adv(a, k)
+                ok &= r.image == ims[k] && r.utc == utc0 + 40_000_000 * (k - 1) && r.exposure ≈ 0.04
+                ok &= r.status["Gain"] == Float32(2.5 + k) && r.status["TrackedSatellites"] == 6 + k
+            end
+            @test ok
+            @test read_adv(a, 3).status["Error"] == "test error" && !haskey(read_adv(a, 2).status, "Error")
+            @test read_adv(a, 1).mid == DateTime(2022, 4, 22, 0, 0, 0, 123)
+        end
+        # big-endian 16 bit, ROIs, rebuilt index, times, light curve of a star
+        ims = imgs(65535)
+        star(k) = [UInt16(round(min(65535, 1000 + (k == 4 ? 0 : 20000) * exp(-((x - 30.2)^2 + (y - 20.7)^2) / 4.5)))) for x in 1:W, y in 1:H]
+        frames = [(star(k), 1, utc0 + 40_000_000 * (k - 1), 40_000_000, Any[]) for k in 1:8]
+        f = write_adv_test(joinpath(dir, "be.adv"), W, H, 16, [(1, "FULL-IMAGE-RAW", "UNCOMPRESSED", 16)], frames, status;
+                           byteorder="BIG-ENDIAN")
+        a = ADVFile(f)
+        @test read_adv(a, 2).image == star(2)
+        utc, ex = adv_times(a)
+        @test utc == [utc0 + 40_000_000 * (k - 1) for k in 1:8] && all(ex .≈ 0.04)
+        @test adv_seconds(a, DateTime(2022, 4, 22))[2] ≈ 0.163456789 atol = 1e-9
+        seen = Int[]; foreach_frame((k, img) -> push!(seen, k), a; frames=2:4); @test seen == 2:4
+        lca = video_lightcurve(a; target=(30.0, 21.0), radii=(4.0,), rin=7.0, rout=11.0, window=5)
+        @test lca.t[1] ≈ 0.123456789 && lca.flux[4] < 0.05 && all(lca.flux[[1, 2, 3, 5, 6, 7, 8]] .> 0.9)
+        @test all(abs.(lca.x[[1, 2, 3, 5]] .- 30.2) .< 0.1)
+        froi = write_adv_test(joinpath(dir, "roi.adv"), W, H, 16, [(1, "FULL-IMAGE-RAW", "QUICKLZ", 16)],
+                              [(ims[1], 1, utc0, 40_000_000, Any[])], status; rois=Dict(1 => [(2, 3, 10, 6), (40, 30, 8, 8)]))
+        r = read_adv(ADVFile(froi), 1).image
+        @test r[3:12, 4:9] == ims[1][3:12, 4:9] && r[41:48, 31:38] == ims[1][41:48, 31:38] && r[1, 1] == 0 && sum(r .> 0) <= 10 * 6 + 64
+        fni = write_adv_test(joinpath(dir, "noidx.adv"), W, H, 16, [(1, "FULL-IMAGE-RAW", "UNCOMPRESSED", 16)], frames[1:3],
+                             status; index=false)
+        an = @test_logs (:warn,) match_mode = :any ADVFile(fni)
+        @test an.nframes == 3 && read_adv(an, 3).image == star(3)
+        write(joinpath(dir, "v1.adv"), vcat(reinterpret(UInt8, [htol(UInt32(0x46545346))]), UInt8[1], zeros(UInt8, 40)))
+        @test_throws ArgumentError ADVFile(joinpath(dir, "v1.adv"))
+        @test_throws ArgumentError ADVFile(joinpath(dir, "l1.adv")[1:end-4] * ".none")
     end
 end
 

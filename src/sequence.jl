@@ -107,7 +107,7 @@ ser_seconds(s::SERFile, t0::DateTime) = (s.ticks .- Dates.value(t0 - _SER_EPOCH)
 
 """
     sequence_photometry(getframe, n, target, refs; radii=(3, 4, 5, 6), rin=10, rout=16, cr=4, gain=1,
-                        track=:refs, frames=1:n, guess=nothing, verbose=false) -> NamedTuple
+                        track=:refs, frames=1:n, guess=nothing, minflux=0.5, verbose=false) -> NamedTuple
 
 Aperture photometry of a target and reference stars in a series of frames, e.g. a stellar occultation recorded as
 FITS files or as a SER video. `getframe(k)` returns the (calibrated) image `img[x, y]` of frame `k`; `target` and
@@ -116,7 +116,10 @@ FITS files or as a SER video. `getframe(k)` returns the (calibrated) image `img[
 In every frame the reference stars are centroided ([`centroid`](@ref), radius `cr`, from their previous positions) and
 the target is placed at its first-frame position plus the median shift of the references (`track = :refs`, the default:
 the target may fade or disappear, as in an occultation), or centroided itself (`track = :self`, for a moving object
-well separated from other sources). For fields that jump between frames (drives, guiding corrections) pass `guess`,
+well separated from other sources; without reference stars the search starts from its last measured position, so a
+single star can be followed through a drift and through an occultation). With `track = :self` a new centroid is
+accepted only while the target's flux (first radius) is at least `minflux` times the median of its last 25 accepted
+fluxes; otherwise (occultation, cloud) the aperture stays at the last good position instead of following the noise. For fields that jump between frames (drives, guiding corrections) pass `guess`,
 an `N × 2` matrix of approximate shifts of each frame relative to the first, e.g. from [`match_offset`](@ref); the
 reference centroids then start at `refs .+ guess[k, :]`. Aperture photometry ([`aperture`](@ref)) with every radius
 in `radii` and the sky annulus `rin … rout`.
@@ -126,7 +129,7 @@ Returns `(flux, σflux, rflux, rσ, sky, pos, rpos, radii)`: `flux[k, i]` of the
 with [`relative_flux`](@ref).
 """
 function sequence_photometry(getframe, n::Integer, target, refs; radii=(3.0, 4.0, 5.0, 6.0), rin=10.0, rout=16.0,
-                             cr=4, gain=1.0, track::Symbol=:refs, frames=1:n, guess=nothing, verbose::Bool=false)
+                             cr=4, gain=1.0, track::Symbol=:refs, frames=1:n, guess=nothing, minflux=0.5, verbose::Bool=false)
     track in (:refs, :self) || throw(ArgumentError("track must be :refs or :self"))
     nr, nref, N = length(radii), length(refs), length(frames)
     guess === nothing || size(guess, 1) == N || throw(DimensionMismatch("guess must have one row per frame"))
@@ -135,6 +138,8 @@ function sequence_photometry(getframe, n::Integer, target, refs; radii=(3.0, 4.0
     pos = fill(NaN, N, 2); rpos = fill(NaN, N, 2, nref)
     cur = [Float64[r[1], r[2]] for r in refs]
     ref0 = nothing
+    lastpos = nothing
+    recent = Float64[]
     for (ii, k) in enumerate(frames)
         img = getframe(k)
         shifts = Tuple{Float64,Float64}[]
@@ -155,8 +160,18 @@ function sequence_photometry(getframe, n::Integer, target, refs; radii=(3.0, 4.0
         dy = isempty(shifts) ? g[2] : median(last.(shifts))
         tx, ty = target[1] + dx, target[2] + dy
         if track === :self
+            # without references, start from the target's last measured position (it may drift over a long run)
+            nref == 0 && lastpos !== nothing && ((tx, ty) = lastpos)
             c = centroid(img, tx, ty; r=cr, maxshift=cr)
-            c.status === :ok && ((tx, ty) = (c.x, c.y))
+            if c.status === :ok
+                # accept the new position only while the target is bright enough to define it: a vanished
+                # (occulted) star leaves noise, whose centroid wanders; then the aperture stays where it was
+                fc = aperture(img, c.x, c.y; r=radii[1], rin=rin, rout=rout, gain=gain).flux
+                if isfinite(fc) && (isempty(recent) || fc >= minflux * median(recent))
+                    (tx, ty) = (c.x, c.y); lastpos = (c.x, c.y)
+                    push!(recent, fc); length(recent) > 25 && popfirst!(recent)
+                end
+            end
         end
         pos[ii, :] .= (tx, ty)
         for (ir, r) in enumerate(radii)

@@ -115,6 +115,20 @@ no extra dependency.
   stamp, frame period 40.0014 ms, rms 0.28 ms. The stamps are the *inserted* times: their meaning relative to the
   exposure (inserter convention) and the camera delay are applied with Occultations.jl (`video_time_correction`, from
   the measurements of [Dangl2024](@citet) and the IOTA report form).
+  [`video_lightcurve`](@ref) does all of it in one pass over the recording: overlay OCR and time base, field
+  splitting, photometry of every field ([`sequence_photometry`](@ref); a single star is tracked by its own centroid,
+  which is frozen while the star is too faint to define it, e.g. during an occultation) and normalisation, with a
+  per-frame hook for extra diagnostics; [`write_video_lightcurve`](@ref) writes a CSV that Occultations.jl reads.
+
+- **ADV files:** [`ADVFile`](@ref) / [`read_adv`](@ref) read the Astro Digital Video format version 2 (OccuRec,
+  ADVS, AAV v2), implemented from the FSTF/ADV 2.1 specification and the reference library ADVCore: the MAIN and
+  CALIBRATION streams, all image layouts (8 and 16 bit raw in either byte order, 12-bit packed, 24-bit colour, ROIs),
+  QuickLZ (level 1, [`qlz_decompress`](@ref)) and LAGARITH16 ([`lagarith16_decompress`](@ref)) compression, the
+  status entries (GPS satellites, almanac and fix status, gain, system time, errors), system and user metadata, and
+  an index rebuilt from the frame markers when a recording was interrupted. Every frame carries its UTC
+  mid-exposure time (ns since 2010-01-01, [`adv_times`](@ref), [`adv_seconds`](@ref)), so no OCR is needed;
+  [`video_lightcurve`](@ref)`(adv; target)` gives the light curve. The decoders are tested against ports of the
+  reference encoders, not yet against files written by OccuRec. Format version 1 is not supported.
 
 Not included: PSF fitting, image alignment by resampling, cosmic-ray rejection, WCS handling (use the header WCS or
 [`platematch`](@ref)).

@@ -58,6 +58,8 @@ include("catalogs.jl")
 include("sequence.jl")
 include("video.jl")
 include("vti.jl")
+include("videolc.jl")
+include("adv.jl")
 include("recipes.jl")
 
 export gls, falc, falc_fit, spectral_window, frequency_grid, permutation_fap
@@ -77,7 +79,8 @@ export StarCatalog, fetch_catalog, propagate, standard_magnitude, VIZIER_MIRRORS
 export SERFile, read_ser, ser_times, ser_seconds, sequence_photometry, running_median, relative_flux
 export VideoFile, foreach_frame, read_frame, video_fields
 export VTIStamp, VTIFormat, vti_format, vti_cells, VTIOverlay, vti_extract, vti_extract!, vti_ascii, VTITemplates, vti_learn,
-       vti_read, parse_vti_time, vti_field_of, vti_timebase, vti_field_times
+       vti_read, parse_vti_time, vti_field_of, vti_timebase, vti_field_times, video_lightcurve, write_video_lightcurve
+export ADVFile, ADVLayout, read_adv, adv_times, adv_seconds, qlz_decompress, lagarith16_decompress
 export periodogramplot, periodogramplot!, phasecurveplot, phasecurveplot!, splithalvesplot, splithalvesplot!,
        windowplot, windowplot!
 

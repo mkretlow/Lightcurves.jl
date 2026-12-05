@@ -152,6 +152,20 @@ parse_vti_time
 vti_field_of
 vti_timebase
 vti_field_times
+video_lightcurve
+write_video_lightcurve
+```
+
+## ADV files (Astro Digital Video, OccuRec/ADVS)
+
+```@docs
+ADVFile
+ADVLayout
+read_adv
+adv_times
+adv_seconds
+qlz_decompress
+lagarith16_decompress
 ```
 
 ## Plot recipes (Plots.jl)
