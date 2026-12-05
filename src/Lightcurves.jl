@@ -1,7 +1,8 @@
 """
     Lightcurves
 
-Rotational light curves and phase curves of small Solar System bodies (asteroids, Centaurs, TNOs).
+Photometry and light curves of small Solar System bodies (asteroids, comets, Centaurs, TNOs): rotational light curves,
+phase curves and occultation light curves.
 
 - Period search: generalised Lomb–Scargle ([`gls`](@ref)), FALC Fourier-series χ² scan ([`falc`](@ref), [`falc_fit`](@ref)),
   spectral window ([`spectral_window`](@ref)), frequency grids ([`frequency_grid`](@ref)), permutation false-alarm
@@ -23,6 +24,10 @@ Rotational light curves and phase curves of small Solar System bodies (asteroids
   match ([`platematch`](@ref)); star catalogues for comparison stars (Gaia DR3/DR4, ATLAS-RefCat2, APASS DR9, UCAC4:
   [`fetch_catalog`](@ref), [`standard_magnitude`](@ref)); FITS reading ([`readfits`](@ref)) with `using FITSIO` (package extension); SER videos
   ([`SERFile`](@ref), [`read_ser`](@ref)) and differential photometry of frame series ([`sequence_photometry`](@ref)).
+- Occultation light curves from video: any video through ffmpeg ([`VideoFile`](@ref)), OCR of video time inserter
+  overlays with an audited time base ([`vti_learn`](@ref), [`vti_read`](@ref), [`vti_timebase`](@ref)), ADV files
+  ([`ADVFile`](@ref), [`read_adv`](@ref)), AAV time base ([`aav_timebase`](@ref)), one-pass light curves
+  ([`video_lightcurve`](@ref)).
 - Plot recipes for Plots.jl: `plot(::PeriodFit)` (phased light curve, Minor Planet Bulletin style),
   `plot(::Vector{ALCDEFBlock})`, [`periodogramplot`](@ref), [`phasecurveplot`](@ref), [`splithalvesplot`](@ref),
   [`windowplot`](@ref).
@@ -80,7 +85,7 @@ export SERFile, read_ser, ser_times, ser_seconds, sequence_photometry, running_m
 export VideoFile, foreach_frame, read_frame, video_fields
 export VTIStamp, VTIFormat, vti_format, vti_cells, VTIOverlay, vti_extract, vti_extract!, vti_ascii, VTITemplates, vti_learn,
        vti_read, parse_vti_time, vti_field_of, vti_timebase, vti_field_times, video_lightcurve, write_video_lightcurve
-export ADVFile, ADVLayout, read_adv, adv_times, adv_seconds, qlz_decompress, lagarith16_decompress
+export ADVFile, ADVLayout, read_adv, adv_times, adv_seconds, qlz_decompress, lagarith16_decompress, aav_timebase
 export periodogramplot, periodogramplot!, phasecurveplot, phasecurveplot!, splithalvesplot, splithalvesplot!,
        windowplot, windowplot!
 

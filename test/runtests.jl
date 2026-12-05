@@ -454,6 +454,11 @@ end
     @test video_fields(frames[1])[1] == frames[1][:, 1:2:end]
     @test video_fields(frames[1]; first=:bottom)[1] == frames[1][:, 2:2:end]
     @test_throws ArgumentError vti_format(:nonexistent)
+    @test length(vti_format(:iota_vti_720x576).stamps) == 2 && vti_format(:iota_vti_720x576).stamps[1].blank_zeros
+    @test VTIStamp([(1, 1, 2, 2) for _ in 1:6], "hhmmss").pattern == "hhmmss"
+    @test Lightcurves._leading_zero_cells(VTIStamp([(1, 1, 2, 2) for _ in 1:3], "fff"; blank_zeros=true), ['0', '0', '9']) == [true, true, false]
+    @test Lightcurves._leading_zero_cells(VTIStamp([(1, 1, 2, 2) for _ in 1:3], "fff"; blank_zeros=true), ['0', '0', '0']) == [true, true, false]
+    @test Lightcurves._leading_zero_cells(VTIStamp([(1, 1, 2, 2) for _ in 1:3], "fff"), ['0', '0', '9']) == [false, false, false]
     @test length(vti_format(:tim10_720x576).stamps) == 2
     # ffmpeg round trip (only where ffmpeg is installed): raw grey frames → AVI → VideoFile
     if Sys.which("ffmpeg") !== nothing && Sys.which("ffprobe") !== nothing
@@ -627,12 +632,13 @@ end
 
 # ADV v2 file: layouts = [(id, layout, compression, bpp)], frames = [(image::Matrix{UInt16}, layoutid, utc_ns, expo_ns,
 # tags::Vector{Pair{Int,Any}})], status = [(name, type)]
-function write_adv_test(path, W, H, bpp, layouts, frames, status; byteorder="LITTLE-ENDIAN", rois=Dict{Int,Any}(), index=true)
+function write_adv_test(path, W, H, bpp, layouts, frames, status; byteorder="LITTLE-ENDIAN", rois=Dict{Int,Any}(), index=true,
+                        calframes=[])
     io = IOBuffer()
     wstr(s) = (write(io, UInt16(sizeof(s))); write(io, s))
     write(io, UInt32(0x46545346), UInt8(2), UInt32(0), Int64(0), Int64(0), Int64(0), UInt8(2))
     smeta_pos = Int[]
-    for (nm, n) in (("MAIN", length(frames)), ("CALIBRATION", 0))
+    for (nm, n) in (("MAIN", length(frames)), ("CALIBRATION", length(calframes)))
         wstr(nm); write(io, UInt32(n), Int64(10_000_000), UInt32(1)); push!(smeta_pos, position(io)); write(io, Int64(0))
     end
     write(io, UInt8(2)); wstr("IMAGE"); ipos = position(io); write(io, Int64(0)); wstr("STATUS"); spos = position(io); write(io, Int64(0))
@@ -655,8 +661,8 @@ function write_adv_test(path, W, H, bpp, layouts, frames, status; byteorder="LIT
     sh = position(io)
     write(io, UInt8(2), Int64(1_000_000), UInt8(length(status))); for (nm, ty) in status; wstr(nm); write(io, UInt8(ty)); end
     sysm = position(io); write(io, UInt32(2)); wstr("RECORDER-SOFTWARE"); wstr("Lightcurves.jl test"); wstr("OBSERVER"); wstr("Test")
-    idx = Tuple{Int64,Int64,UInt32}[]
-    for (fi, (img, lid, utc, expo, tags)) in enumerate(frames)
+    idx = Tuple{Int64,Int64,UInt32}[]; cidx = Tuple{Int64,Int64,UInt32}[]
+    for (fi, (img, lid, utc, expo, tags, sid)) in enumerate(vcat([(f..., 0) for f in frames], [(f..., 1) for f in calframes]))
         lay = only(l for l in layouts if l[1] == lid)
         px = haskey(rois, lid) ? reduce(vcat, [vec(img[l+1:l+w, tp+1:tp+h]) for (l, tp, w, h) in rois[lid]]) : vec(img)
         raw = if lay[4] == 16
@@ -681,14 +687,15 @@ function write_adv_test(path, W, H, bpp, layouts, frames, status; byteorder="LIT
         sb = take!(st)
         off = position(io)
         t0 = 1_000_000 + 400_000 * (fi - 1)
-        write(io, UInt32(0xEE0122FF), UInt8(0), Int64(t0), Int64(t0 + 400_000), UInt32(length(data) + 2), Int8(lid), UInt8(0))
+        write(io, UInt32(0xEE0122FF), UInt8(sid), Int64(t0), Int64(t0 + 400_000), UInt32(length(data) + 2), Int8(lid), UInt8(0))
         write(io, data); write(io, UInt32(length(sb))); write(io, sb)
-        push!(idx, (Int64(t0 - 1_000_000), Int64(off), UInt32(position(io) - off - 4)))
+        push!(sid == 0 ? idx : cidx, (Int64(t0 - 1_000_000), Int64(off), UInt32(position(io) - off - 4)))
     end
     ixp = position(io)
     write(io, UInt8(2), UInt32(9), UInt32(13 + 20length(idx)), UInt32(length(idx)))
     for (e, o, n) in idx; write(io, e, o, n); end
-    write(io, UInt32(0))
+    write(io, UInt32(length(cidx)))
+    for (e, o, n) in cidx; write(io, e, o, n); end
     um = position(io); write(io, UInt32(1)); wstr("NOTE"); wstr("user tag")
     buf = take!(io)
     put64!(at, v) = (buf[at+1:at+8] .= reinterpret(UInt8, [htol(Int64(v))]))
@@ -780,6 +787,52 @@ end
             end
             @test okr
         end
+        # AAV-like file: raw frames timed by a VTI overlay (no UTC), 25 calibration frames, data frames integrating
+        # 4 raw frames (blurred milliseconds), clock 1e-3 slow: aav_timebase recovers the anchor and the period
+        font = Dict('0' => (".###.", "#...#", "#..##", "#.#.#", "##..#", "#...#", ".###."), '1' => ("..#..", ".##..", "..#..", "..#..", "..#..", "..#..", ".###."),
+                    '2' => (".###.", "#...#", "....#", "...#.", "..#..", ".#...", "#####"), '3' => ("#####", "...#.", "..#..", "...#.", "....#", "#...#", ".###."),
+                    '4' => ("...#.", "..##.", ".#.#.", "#..#.", "#####", "...#.", "...#."), '5' => ("#####", "#....", "####.", "....#", "....#", "#...#", ".###."),
+                    '6' => ("..##.", ".#...", "#....", "####.", "#...#", "#...#", ".###."), '7' => ("#####", "#...#", "....#", "...#.", "..#..", "..#..", "..#.."),
+                    '8' => (".###.", "#...#", "#...#", ".###.", "#...#", "#...#", ".###."), '9' => (".###.", "#...#", "#...#", ".####", "....#", "...#.", ".##.."),
+                    ' ' => (".....", ".....", ".....", ".....", ".....", ".....", "....."))
+        cxa = [(4 + 20i, 4, 18, 28) for i in 0:8]
+        function vtiframe(t)
+            img = fill(300.0, 190, 40)
+            sd = floor(Int, t); ms = floor(Int, round((t - sd) * 1000; digits=6))
+            txt = lpad(sd ÷ 3600, 2, '0') * lpad(sd ÷ 60 % 60, 2, '0') * lpad(sd % 60, 2, '0') * lpad(ms, 3, ' ')   # blank leading zeros
+            for (c, (x0, y0, _, _)) in zip(txt, cxa), (j, row) in enumerate(font[c]), (i, ch) in enumerate(row)
+                ch == '#' && (img[x0+3(i-1):x0+3i-2, y0+4(j-1):y0+4j-2] .= 900.0)
+            end
+            return img
+        end
+        Pt = 0.04004; T0 = 3600 * 19 + 41 * 60 + 0.613
+        traw(id) = T0 + Pt * id
+        function fieldframe(id)                      # interlaced: top rows field 1 (stamp t), bottom rows field 2 (t + P/2)
+            a1, a2 = vtiframe(traw(id)), vtiframe(traw(id) + Pt / 2)
+            a1[:, 2:2:end] .= a2[:, 2:2:end]
+            return a1
+        end
+        rng2 = MersenneTwister(5)
+        noisy(img) = UInt16.(round.(clamp.(img .+ 20 .* randn(rng2, size(img)), 0, 1023)))
+        calf = [(noisy(fieldframe(id)), 1, 0, 0, Any[1 => Int32(id)]) for id in 0:24]
+        datf = [(noisy(sum(fieldframe(id) for id in 4b:4b+3) ./ 4), 1, 0, 0, Any[2 => Int32(4b), 3 => Int32(4b + 3)]) for b in 0:299]
+        fa = write_adv_test(joinpath(dir, "sim.aav"), 190, 40, 16, [(1, "FULL-IMAGE-RAW", "QUICKLZ", 16)], datf,
+                            [("ORIGINAL-FRAME-ID", 2), ("FIRST-INTERVAL-FRAME", 2), ("LAST-INTERVAL-FRAME", 2)]; calframes=calf)
+        aa = ADVFile(fa)
+        @test (aa.nframes, aa.ncalibration) == (300, 25)
+        @test read_adv(aa, 3; stream=:calibration).status["ORIGINAL-FRAME-ID"] == 2
+        fmta = VTIFormat([VTIStamp(cxa, "hhmmssfff"; rows=:top, blank_zeros=true)]; device="test")
+        lab(t) = (sd = floor(Int, t); ms = floor(Int, round((t - sd) * 1000; digits=6)); "$(sd ÷ 3600):$(lpad(sd ÷ 60 % 60, 2, '0')):$(lpad(sd % 60, 2, '0')).$(lpad(ms, 3, '0'))")
+        @test_logs (:warn,) match_mode = :any adv_times(aa)
+        tba = aav_timebase(aa, fmta; labels=Dict(1 => lab(traw(0)), 25 => lab(traw(24))))
+        @test all(abs.(tba.calibration.stamps.t[:, 1] .- floor.(traw.(0:24) .* 1000) ./ 1000) .< 1e-6)   # incl. blank zeros
+        # 48 s of simulated recording: the period from 48 second changes (the calibration frames alone give 40.000 ms)
+        @test abs(tba.period - Pt) < 3tba.period_err && tba.period_err < 5e-6 && tba.nchanges >= 45 && tba.rms < 0.015
+        @test abs(tba.calibration.period - 0.04) < 1e-5 && all(tba.changes.used)
+        @test tba.first_id[[1, 300]] == [0, 1196] && tba.last_id[300] == 1199
+        @test maximum(abs.(tba.t .- traw.(tba.first_id))) < 0.008 && tba.t_last[1] ≈ tba.t[1] + 3.5tba.period
+        lcs = video_lightcurve(aa; target=(100.0, 20.0), radii=(3.0,), rin=5.0, rout=8.0, times=tba.t, window=5)
+        @test lcs.t == tba.t
         write(joinpath(dir, "v1.adv"), vcat(reinterpret(UInt8, [htol(UInt32(0x46545346))]), UInt8[1], zeros(UInt8, 40)))
         @test_throws ArgumentError ADVFile(joinpath(dir, "v1.adv"))
         @test_throws ArgumentError ADVFile(joinpath(dir, "l1.adv")[1:end-4] * ".none")

@@ -89,6 +89,24 @@ no extra dependency.
   958 stars), so DR4 magnitudes use the DR4 relations (V − RP in BP − RP, R − RP in G − RP); with them DR4 V − DR3 V
   = +0.007 mag (scatter 0.005), DR4 V − APASS V = +0.028 (0.024) and DR4 R − RefCat2 R = −0.007 mag (0.023).
 
+Not included: PSF fitting, image alignment by resampling, cosmic-ray rejection, WCS handling (use the header WCS or
+[`platematch`](@ref)).
+
+## Occultation light curves
+
+An occultation light curve (OLC) is the flux of one star, sampled as fast as the camera allows (20 ms video fields,
+or the exposures of a digital camera) and timed by an independent clock: GPS time written into each frame (SER
+trailer, ADV status section) or burned into the video by a time inserter (VTI). Lightcurves.jl produces the light
+curve and its time base; the timing of the events (diffraction fits), the inserter and camera corrections and the
+geometry are in Occultations.jl.
+
+| Recording | Time from | Functions |
+|---|---|---|
+| FITS series, SER video | file header / SER trailer (capture PC or GPS camera) | [`read_ser`](@ref), [`ser_seconds`](@ref), [`sequence_photometry`](@ref) |
+| analogue video (AVI, …) with VTI | OCR of the overlay, audited time base | [`VideoFile`](@ref), [`vti_learn`](@ref), [`vti_read`](@ref), [`vti_timebase`](@ref), [`video_lightcurve`](@ref) |
+| ADV (OccuRec, ADVS, SharpCap, DVTI) | UTC mid-exposure in every frame | [`ADVFile`](@ref), [`read_adv`](@ref), [`adv_times`](@ref), [`video_lightcurve`](@ref) |
+| AAV export of integrated analogue video | VTI overlay of the calibration and data frames | [`aav_timebase`](@ref) |
+
 - **Image sequences:** [`SERFile`](@ref) / [`read_ser`](@ref) read SER videos (format v3) with the per-frame UTC
   timestamps of the trailer ([`ser_times`](@ref), [`ser_seconds`](@ref) at 100-ns resolution). [`sequence_photometry`](@ref)
   measures a target and reference stars in every frame with several apertures; the target is placed from the median
@@ -130,8 +148,14 @@ no extra dependency.
   [`video_lightcurve`](@ref)`(adv; target)` gives the light curve. Validated against files written by ADVCore itself
   (all nine image layouts, both compressions: identical pixels, times and status entries; `test/data/adv/`) and on
   real recordings: SharpCap/QHY174M-GPS and DVTI files (LAGARITH16 and raw; time stamps agree with the burned-in
-  start/end times to ≤ 1 ms) and two Tangra AAV exports. AAV exports of analogue video carry no UTC stamps (zeros):
-  their time is in the VTI overlay. Format version 1 is not supported.
-
-Not included: PSF fitting, image alignment by resampling, cosmic-ray rejection, WCS handling (use the header WCS or
-[`platematch`](@ref)).
+  start/end times to ≤ 1 ms) and two Tangra AAV exports. Format version 1 is not supported.
+- **AAV files and IOTA-VTI:** Tangra's AAV exports of analogue video carry no UTC stamps; their time is in the VTI
+  overlay. [`aav_timebase`](@ref) learns the glyphs on the raw calibration frames stored in the file, anchors the time
+  base on their stamps, and measures the frame period over the whole recording from the changes of second in the
+  integrated data frames, whose hh:mm:ss stay sharp: a change between two blocks is placed between them, a change
+  inside a block from the mixing fraction of its blurred digits (how many of its fields still show the old second);
+  a weighted least-squares fit of `t = t0 + P·id` follows. The preset `vti_format(:iota_vti_720x576)` describes the
+  IOTA-VTI line (each field writes its own stamp, the end of its exposure, alternately into one of two millisecond
+  slots; leading zeros are blank, `blank_zeros`). On the 2007 JK43 recording from Sabadell (WAT-910HX ×4, 9375
+  blocks, 25 min): P = 39.99999 ± 0.00003 ms from 121 changes of second (rms 5 ms); the times differ from those of
+  Tangra (user-entered timestamps, delay correction applied) by a constant −0.100 s on all 9371 frames.

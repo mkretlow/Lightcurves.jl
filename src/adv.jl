@@ -442,17 +442,19 @@ end
 
 """
     video_lightcurve(adv::ADVFile; target, refs=(), frames=1:adv.nframes, radii=(3, 4, 5, 6), rin=10, rout=16, cr=4,
-                     gain=1, track=:auto, aperture=length(radii), window=251, minflux=0.5) -> NamedTuple
+                     gain=1, track=:auto, aperture=length(radii), window=251, minflux=0.5, times=nothing) -> NamedTuple
 
 Light curve from an ADV recording: the frames' own UTC time stamps (mid-exposure, GPS) instead of an OCR'd overlay,
 and the same photometry and normalisation as for VTI videos ([`video_lightcurve`](@ref)). Returns `(frame, t, utc,
 exposure, flux, σ, raw, sky, x, y, status, photometry)` with `t` in seconds of day of the first frame's UTC date.
-ADV time stamps are mid-exposure already: only the camera's own delay, if any, remains to be applied.
+ADV time stamps are mid-exposure already: only the camera's own delay, if any, remains to be applied. For AAV files
+without UTC stamps pass `times` (seconds of day per frame), e.g. `aav_timebase(adv; labels).t`.
 """
 function video_lightcurve(a::ADVFile; target, refs=(), frames::AbstractUnitRange{<:Integer}=1:a.nframes,
                           radii=(3.0, 4.0, 5.0, 6.0), rin=10.0, rout=16.0, cr=4, gain=1.0, track::Symbol=:auto,
-                          aperture::Integer=length(radii), window::Integer=251, minflux=0.5)
+                          aperture::Integer=length(radii), window::Integer=251, minflux=0.5, times=nothing)
     tr = track === :auto ? (isempty(refs) ? :self : :refs) : track
+    times === nothing || length(times) == length(frames) || throw(DimensionMismatch("one time per frame"))
     status = Vector{Dict{String,Any}}(undef, length(frames)); utc = zeros(Int64, length(frames)); ex = zeros(length(frames))
     f0 = first(frames)
     function getimg(i)
@@ -462,10 +464,14 @@ function video_lightcurve(a::ADVFile; target, refs=(), frames::AbstractUnitRange
     end
     ph = sequence_photometry(getimg, length(frames), target, collect(refs); radii=radii, rin=rin, rout=rout, cr=cr,
                              gain=gain, track=tr, minflux=minflux)
-    all(iszero, utc) && @warn "video_lightcurve: $(basename(a.path)) has no UTC time stamps (AAV export?); t is meaningless, " *
-        "time the frames from their VTI overlay instead"
-    day0 = DateTime(Dates.Date(_ADV_EPOCH + Millisecond(utc[1] ÷ 1_000_000)))
-    t = (utc .- Dates.value(day0 - _ADV_EPOCH) * 1_000_000) ./ 1e9
+    if times !== nothing
+        t = Float64.(times)
+    else
+        all(iszero, utc) && @warn "video_lightcurve: $(basename(a.path)) has no UTC time stamps (AAV export?); pass " *
+            "`times` from aav_timebase"
+        day0 = DateTime(Dates.Date(_ADV_EPOCH + Millisecond(utc[1] ÷ 1_000_000)))
+        t = (utc .- Dates.value(day0 - _ADV_EPOCH) * 1_000_000) ./ 1e9
+    end
     raw = ph.flux[:, aperture]
     if isempty(refs)
         flux = raw ./ running_median(raw, window)
@@ -475,4 +481,157 @@ function video_lightcurve(a::ADVFile; target, refs=(), frames::AbstractUnitRange
     end
     return (frame=collect(frames), t=t, utc=utc, exposure=ex, flux=flux, σ=σ, raw=raw, sky=ph.sky, x=ph.pos[:, 1],
             y=ph.pos[:, 2], status=status, photometry=ph)
+end
+
+"""
+    vti_extract(adv::ADVFile, format; frames=all, stream=:main) -> VTIOverlay
+
+Cut out the VTI overlay cells of ADV/AAV frames (e.g. the IOTA-VTI line of a Tangra AAV export, or its raw
+`:calibration` frames) for [`vti_learn`](@ref) / [`vti_read`](@ref). See also [`aav_timebase`](@ref).
+"""
+function vti_extract(a::ADVFile, fmt::VTIFormat; stream::Symbol=:main,
+                     frames::AbstractUnitRange{<:Integer}=1:(stream === :main ? a.nframes : a.ncalibration))
+    ov = VTIOverlay(fmt, length(frames)); f0 = first(frames)
+    for k in frames
+        vti_extract!(ov, k - f0 + 1, k, read_adv(a, k; stream=stream).image)
+    end
+    return ov
+end
+
+"""
+    aav_timebase(aav::ADVFile, format=vti_format(:iota_vti_720x576); labels=nothing, templates=nothing,
+                 frames=1:aav.nframes, minscore=0.75, minmargin=0.08, clip=4) -> NamedTuple
+
+Time base of an AAV file whose frames carry no UTC stamps (Tangra's AAV export of analogue video integrated by the
+camera): the time is read from the VTI overlay.
+
+1. The raw `:calibration` frames (single video frames stored for OCR training, with their `ORIGINAL-FRAME-ID`) are
+   OCR'd with `format`; the glyphs are learned from `labels` (stamp 1 of two or more calibration frames read by eye,
+   keys = calibration frame numbers) unless `templates` are given. Their stamps give the anchor of the time base.
+2. The integrated data frames show hh:mm:ss sharply (milliseconds are blurred over the 2n fields of the block). Each
+   change of second is located: between two blocks when one block reads S and the next S + 1 cleanly (correlation
+   ≥ `minscore`, lead ≥ `minmargin`), or inside a block from the mixing fraction of its blurred digits between the
+   mean images of S and S + 1 (taken from the clean blocks), which tells after how many of its fields the second
+   changed.
+3. `t(id) = t0 + P·id` (`id` = original video frame number) is fitted by weighted least squares to the calibration
+   stamps (weight from their scatter) and the second changes (σ of a uniform position within one sampled field),
+   with changes deviating by more than `clip` σ removed. The period is thus measured over the whole recording, not extrapolated from the
+   calibration frames.
+
+Returns `(frame, first_id, last_id, t, t_last, t0, period, period_err, nchanges, rms, changes, calibration,
+templates)` (`changes`: frame position `x`, new `second`, `used`, and `kind` — `:adjacent` clean blocks or a `:blend`
+block between them):
+`t` [s of day] is the inserted time (stamp 1) of the first field of each block's first video frame, `t_last` that of
+the block's last field, `rms` the scatter of the second changes about the fit. For an IOTA-VTI (stamp = end of the
+field's exposure) the event time of a block is `t + video_time_correction(vti="IOTA-VTI", camera=…, mode="x4",
+evaluation=:frame).total` (Occultations.jl, after G. Dangl's tables: the correction refers to the mid-time of the first
+frame of the integration block, which an IOTA-VTI stamps at the end of its first field).
+"""
+function aav_timebase(a::ADVFile, fmt::VTIFormat=vti_format(:iota_vti_720x576); labels=nothing, templates=nothing,
+                      frames::AbstractUnitRange{<:Integer}=1:a.nframes, minscore::Real=0.75, minmargin::Real=0.08,
+                      clip::Real=4, tol::Real=0.004)
+    labels === nothing && templates === nothing && throw(ArgumentError("give `labels` (calibration stamps read by eye) or `templates`"))
+    a.ncalibration > 0 || throw(ArgumentError("$(basename(a.path)) has no calibration frames"))
+    # 1. calibration frames (first occurrence of each original frame id)
+    cids = [Int(get(read_adv(a, k; stream=:calibration).status, "ORIGINAL-FRAME-ID", k)) for k in 1:a.ncalibration]
+    keep = [k for k in 1:a.ncalibration if findfirst(==(cids[k]), cids) == k]
+    ov = VTIOverlay(fmt, length(keep))
+    for (i, k) in enumerate(keep)
+        vti_extract!(ov, i, k, read_adv(a, k; stream=:calibration).image)
+    end
+    tp = templates === nothing ? vti_learn(ov, labels) : templates
+    st = vti_read(ov, tp)
+    ids = cids[keep]
+    lo, hi = extrema(ids)
+    tv = fill(NaN, hi - lo + 1)
+    for (i, id) in enumerate(ids)
+        tv[id-lo+1] = st.t[i, 1]
+    end
+    tbc = vti_timebase(tv; frames=lo:hi, tol=tol)
+    cgood = [f in (:ok, :dropped, :duplicate) for f in tbc.flag]
+    cx = Float64.(collect(lo:hi)[cgood]); cy = tv[cgood]
+    σc = max(tbc.rms, 2e-4)
+    # 2. hh:mm:ss of the data frames
+    s1 = fmt.stamps[1]
+    hmsidx = findall(in("hms"), s1.pattern)
+    fh = VTIFormat([VTIStamp(s1.cells[hmsidx], s1.pattern[hmsidx]; rows=s1.rows, name="hms")]; device=fmt.device)
+    th = VTITemplates(fh, [tp.glyphs[1]])
+    N = length(frames)
+    fid = zeros(Int, N); lid = zeros(Int, N)
+    ovh = VTIOverlay(fh, N)
+    for (i, k) in enumerate(frames)
+        r = read_adv(a, k)
+        fid[i] = Int(get(r.status, "FIRST-INTERVAL-FRAME", get(r.status, "ORIGINAL-FRAME-ID", 0)))
+        lid[i] = Int(get(r.status, "LAST-INTERVAL-FRAME", fid[i]))
+        vti_extract!(ovh, i, k, r.image)
+    end
+    sh = vti_read(ovh, th)
+    clean = [isfinite(sh.t[i, 1]) && sh.score[i, 1] >= minscore && sh.margin[i, 1] >= minmargin for i in 1:N]
+    sec = sh.t[:, 1]
+    # mean raw images of each digit per cell, from the clean blocks
+    raw(i) = reduce(vcat, [Float64.(view(ovh.data[1][c], :, i)) for c in eachindex(hmsidx)])
+    digs(S) = _stamp_digits(S, fh.stamps[1].pattern)
+    G = [Dict{Char,Vector{Float64}}() for _ in hmsidx]; Gn = [Dict{Char,Int}() for _ in hmsidx]
+    for i in 1:N
+        clean[i] || continue
+        d = digs(sec[i])
+        for c in eachindex(hmsidx)
+            v = Float64.(view(ovh.data[1][c], :, i))
+            haskey(G[c], d[c]) ? (G[c][d[c]] .+= v; Gn[c][d[c]] += 1) : (G[c][d[c]] = copy(v); Gn[c][d[c]] = 1)
+        end
+    end
+    for c in eachindex(hmsidx), k in keys(G[c])
+        G[c][k] ./= Gn[c][k]
+    end
+    # fields sampled per video frame: both with rows = :all (field stamps at id, id + ½), else one (:top at id,
+    # :bottom at id + ½)
+    nf = s1.rows === :all ? 2 : 1
+    xoff = s1.rows === :bottom ? 0.5 : 0.0
+    # 3. second changes: x = id position of the change (in frames), y = S + 1
+    bx = Float64[]; by = Float64[]; bk = Symbol[]
+    function wfrac(i, S)                                          # fraction of block i's fields showing S (vs S + 1)
+        dS, dT = digs(S), digs(S + 1)
+        all(c -> haskey(G[c], dS[c]) && haskey(G[c], dT[c]), eachindex(hmsidx)) || return NaN
+        gS = reduce(vcat, [G[c][dS[c]] for c in eachindex(hmsidx)]); gT = reduce(vcat, [G[c][dT[c]] for c in eachindex(hmsidx)])
+        dv = gS .- gT; den = dot(dv, dv)
+        return den > 0 ? clamp(dot(raw(i) .- gT, dv) / den, 0, 1) : NaN
+    end
+    for i in 1:N-1
+        clean[i] || continue
+        S = sec[i]
+        j = findfirst(k -> clean[k], i+1:min(i + 2, N))
+        j === nothing && continue
+        j = i + j
+        (sec[j] == S + 1 && all(k -> fid[k] == lid[k-1] + 1, i+1:j)) || continue
+        # fields still showing S over the blocks i … j (a majority-S block can read "clean" although it already
+        # contains the change, so every block of the window is weighed)
+        ntot = 0.0; ok = true
+        for k in i:j
+            w = wfrac(k, S); isnan(w) && (ok = false; break)
+            ntot += w * nf * (lid[k] - fid[k] + 1)
+        end
+        ok || continue
+        push!(bx, fid[i] + xoff + (ntot - 0.5) / nf); push!(by, S + 1); push!(bk, j == i + 1 ? :adjacent : :blend)
+    end
+    # weighted least squares t = t0 + P·x with clipping of the second changes
+    Pc = tbc.period
+    σb = Pc / (2nf * sqrt(3))                                     # uniform within one sampled field
+    use = trues(length(bx))
+    t0 = P = NaN; cov = zeros(2, 2); rms = NaN
+    for _ in 1:3
+        X = vcat(hcat(ones(length(cx)), cx) ./ σc, hcat(ones(count(use)), bx[use]) ./ σb)
+        y = vcat(cy ./ σc, by[use] ./ σb)
+        β = X \ y; t0, P = β
+        cov = inv(X' * X)
+        res = by .- (t0 .+ P .* bx)
+        rms = count(use) > 0 ? sqrt(mean(abs2, res[use])) : NaN
+        newuse = abs.(res) .<= clip * σb
+        newuse == use && break
+        use = newuse
+    end
+    tf = t0 .+ P .* fid
+    tl = t0 .+ P .* lid .+ P / 2
+    return (frame=collect(frames), first_id=fid, last_id=lid, t=tf, t_last=tl, t0=t0, period=P,
+            period_err=sqrt(cov[2, 2]), nchanges=count(use), rms=rms, changes=(x=bx, second=by, used=use, kind=bk),
+            calibration=(ids=ids, stamps=st, timebase=tbc, period=Pc), templates=tp)
 end

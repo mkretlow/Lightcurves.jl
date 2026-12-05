@@ -10,19 +10,20 @@
 # ---------------------------------------------------------------------------------------------
 
 """
-    VTIStamp(cells, pattern; rows=:all, field=1, offset=0.0, name="")
+    VTIStamp(cells, pattern; rows=:all, field=1, offset=0.0, name="", blank_zeros=false)
 
 One time stamp drawn by a video time inserter: the digit `cells` (each `(x, y, w, h)`: top-left pixel, 1-based, and
 size in frame pixels), and `pattern`, one character per cell: `h`, `m`, `s` for the two digits each of hours, minutes
-and seconds, `f` for the fraction digits (milliseconds: `fff`, 0.1 ms: `ffff`) and `x` for a digit to ignore (e.g. a
-field counter). A stamp without hours, minutes and seconds (only `f`) takes them from the first stamp of the
+and seconds, `f` for the fraction digits (milliseconds: `fff`, 0.1 ms: `ffff`; none for a stamp of whole seconds)
+and `x` for a digit to ignore (e.g. a field counter). A stamp without hours, minutes and seconds (only `f`) takes them from the first stamp of the
 [`VTIFormat`](@ref), with a roll-over to the next second when its fraction is smaller.
 
 `rows` selects the frame rows sampled in each cell: `:top` (rows 1, 3, 5, … from the top), `:bottom` (rows 2, 4, …)
 or `:all`. Inserters that time-stamp every field draw each field's stamp into that field's rows only; sample those
 rows. `field` is the field (1 = first exposed, 2 = second) the stamp belongs to, and `offset` [s] its nominal time
 relative to the first stamp of the format (e.g. `+0.020` for the second field of PAL). `offset` is used only to learn
-the glyphs ([`vti_learn`](@ref)).
+the glyphs ([`vti_learn`](@ref)). `blank_zeros = true` for inserters that suppress leading zeros of the fraction
+(IOTA-VTI shows 9 ms as `  9`): a leading fraction cell that matches no glyph (correlation < 0.45) is read as 0.
 """
 struct VTIStamp
     name::String
@@ -31,10 +32,11 @@ struct VTIStamp
     rows::Symbol
     field::Int
     offset::Float64
+    blank_zeros::Bool
 end
 
 function VTIStamp(cells, pattern::AbstractString; rows::Symbol=:all, field::Integer=1, offset::Real=0.0,
-                  name::AbstractString="")
+                  name::AbstractString="", blank_zeros::Bool=false)
     rows in (:top, :bottom, :all) || throw(ArgumentError("rows must be :top, :bottom or :all"))
     length(cells) == length(pattern) || throw(DimensionMismatch("one pattern character per cell"))
     all(c -> c in "hmsfx", pattern) || throw(ArgumentError("pattern characters: h, m, s, f, x"))
@@ -42,10 +44,10 @@ function VTIStamp(cells, pattern::AbstractString; rows::Symbol=:all, field::Inte
         count(==(c), pattern) in (0, 2) || throw(ArgumentError("pattern needs two or no '$c' digits"))
     end
     count(in("hms"), pattern) in (0, 6) || throw(ArgumentError("pattern needs all of hh, mm, ss or none"))
-    count(==('f'), pattern) >= 1 || throw(ArgumentError("pattern needs at least one fraction digit 'f'"))
+    count(in("hmsf"), pattern) >= 1 || throw(ArgumentError("pattern needs hh mm ss or fraction digits 'f'"))
     cs = [NTuple{4,Int}(Int.(Tuple(c))) for c in cells]
     all(c -> c[3] > 0 && c[4] > 0, cs) || throw(ArgumentError("cell sizes must be positive"))
-    return VTIStamp(String(name), cs, String(pattern), rows, Int(field), Float64(offset))
+    return VTIStamp(String(name), cs, String(pattern), rows, Int(field), Float64(offset), blank_zeros)
 end
 
 """
@@ -93,6 +95,14 @@ Validated overlay layouts:
   +20 ms). Per G. Dangl (2024) the E/O stamps of the TIM-10 give the exposure start of the field they are drawn in.
   The stamp of the other field stays visible in each field (20 ms older), so check the field assignment on the
   marker letters: `vti_field_of(img, (496, 513, 24, 28))` (E) is `:top` and `(497, 473, 24, 28)` (O) `:bottom`.
+- `:iota_vti_720x576`: IOTA-VTI digitised at 720 × 576 (PAL), one line `hh:mm:ss  mmm mmm  ffff` in rows 507–536 on a
+  23.57 px character grid from x = 62 (validated on the Tangra AAV of 2007 JK43, 2022-11-04, Sabadell; OSD lines
+  506–535 per the file). Every field shows the whole line; each field writes its own stamp (the end of its exposure,
+  Dangl 2012) into one of the two millisecond slots and leaves the other field's stamp in the other: the odd-counter
+  field (here the top rows, exposed first) into the right slot, the even-counter field (bottom rows, 20 ms later)
+  into the left slot, so the right slot is the same in both fields of a frame. Stamp 1 = hh:mm:ss + right slot (all
+  rows); stamp 2 = left slot (bottom rows). Leading zeros of the milliseconds are blank (`blank_zeros`). With the
+  opposite field order (bottom field first) the slots swap roles; check with the field counter.
 """
 function vti_format(name::Symbol)
     if name === :tim10_720x576
@@ -102,7 +112,16 @@ function vti_format(name::Symbol)
         return VTIFormat([VTIStamp(vcat(hms, ms_e), "hhmmssfff"; rows=:top, field=1, offset=0.0, name="E"),
                           VTIStamp(ms_o, "fff"; rows=:bottom, field=2, offset=0.020, name="O")]; device="TIM-10")
     end
-    throw(ArgumentError("unknown VTI format $name (available: :tim10_720x576)"))
+    if name === :iota_vti_720x576
+        cx(k) = (62 + round(Int, 23.57k), 507, 18, 30)
+        hms = [cx(k) for k in (0, 1, 3, 4, 6, 7)]
+        return VTIFormat([VTIStamp(vcat(hms, [cx(k) for k in 15:17]), "hhmmssfff"; rows=:all, field=1, offset=0.0, name="odd",
+                                   blank_zeros=true),
+                          VTIStamp([cx(k) for k in 10:12], "fff"; rows=:bottom, field=2, offset=0.020, name="even",
+                                   blank_zeros=true)];
+                         device="IOTA-VTI")
+    end
+    throw(ArgumentError("unknown VTI format $name (available: :tim10_720x576, :iota_vti_720x576)"))
 end
 
 _rowsel(y0, h, rows) = rows === :all ? (y0:y0+h-1) : rows === :top ? (y0 + iseven(y0):2:y0+h-1) : (y0 + isodd(y0):2:y0+h-1)
@@ -114,7 +133,7 @@ _rowsel(y0, h, rows) = rows === :all ? (y0:y0+h-1) : rows === :top ? (y0 + iseve
 """
     VTIOverlay(format, nframes) -> VTIOverlay
 
-Cut-outs of the digit cells of `nframes` frames (8-bit, sampled rows only; ≈ 3 kB per frame for 10 cells), the input
+Cut-outs of the digit cells of `nframes` frames (16-bit, sampled rows only; ≈ 6 kB per frame for 10 cells), the input
 of [`vti_learn`](@ref) and [`vti_read`](@ref). `vti_extract` streams the video once; inside your own pass over the
 frames (e.g. together with the photometry) call `vti_extract!(overlay, i, k, img)` to store frame number `k` in slot
 `i`.
@@ -122,11 +141,11 @@ frames (e.g. together with the photometry) call `vti_extract!(overlay, i, k, img
 struct VTIOverlay
     format::VTIFormat
     frames::Vector{Int}
-    data::Vector{Vector{Matrix{UInt8}}}      # data[stamp][cell][:, i]
+    data::Vector{Vector{Matrix{UInt16}}}     # data[stamp][cell][:, i]
 end
 
 function VTIOverlay(fmt::VTIFormat, n::Integer)
-    data = [[zeros(UInt8, c[3] * length(_rowsel(c[2], c[4], s.rows)), n) for c in s.cells] for s in fmt.stamps]
+    data = [[zeros(UInt16, c[3] * length(_rowsel(c[2], c[4], s.rows)), n) for c in s.cells] for s in fmt.stamps]
     return VTIOverlay(fmt, zeros(Int, n), data)
 end
 
@@ -162,7 +181,7 @@ function vti_extract(v::VideoFile, fmt::VTIFormat; frames::AbstractUnitRange{<:I
     return ov
 end
 
-function _cellvec(col::AbstractVector{UInt8})
+function _cellvec(col::AbstractVector{<:Integer})
     v = Float64.(col); v .-= mean(v)
     n = norm(v)
     return n > 1e-9 ? v ./ n : v
@@ -209,7 +228,7 @@ end
 function _stamp_digits(t::Real, pattern::AbstractString)
     nf = count(==('f'), pattern)
     h, m, s, f = _seconds_text(t, nf)
-    hs, ms, ss, fs = lpad(h, 2, '0'), lpad(m, 2, '0'), lpad(s, 2, '0'), lpad(f, nf, '0')
+    hs, ms, ss, fs = lpad(h, 2, '0'), lpad(m, 2, '0'), lpad(s, 2, '0'), nf == 0 ? "" : lpad(f, nf, '0')
     out = Char[]; ih = im = is = jf = 0
     for c in pattern
         c == 'h' ? push!(out, hs[ih += 1]) : c == 'm' ? push!(out, ms[im += 1]) :
@@ -245,6 +264,21 @@ function _predict_times(frames::AbstractVector{<:Integer}, labels::AbstractDict)
     return out
 end
 
+const _BLANK_MAXSCORE = 0.45
+
+# cells of the fraction that show suppressed leading zeros (blank) for a stamp with blank_zeros
+function _leading_zero_cells(s::VTIStamp, digits)
+    lead = falses(length(s.cells))
+    s.blank_zeros || return lead
+    fidx = findall(==('f'), s.pattern)
+    for (n, c) in enumerate(fidx)
+        n == length(fidx) && break                         # the last digit is always shown
+        digits[c] == '0' || break
+        lead[c] = true
+    end
+    return lead
+end
+
 function _mean_templates(acc, cnt)
     return Dict(c => (v = acc[c] ./ cnt[c]; v .-= mean(v); n = norm(v); n > 0 ? v ./ n : v) for c in keys(acc) if cnt[c] > 0)
 end
@@ -264,7 +298,7 @@ function _classify(v::AbstractVector{Float64}, g::Dict{Char,Vector{Float64}})
 end
 
 """
-    vti_learn(overlay, labels; margin=0.004, minscore=0.8, minmargin=0.1, rounds=2) -> VTITemplates
+    vti_learn(overlay, labels; margin=0.004, minscore=0.8, minmargin=0.1, rounds=0) -> VTITemplates
 
 Learn the digit glyphs of an inserter from the recording itself. `labels` maps frame numbers to the time shown by the
 first stamp, read by eye, e.g. `Dict(1 => "22:13:14.429", 30016 => "22:33:15.093")`: at least two frames, best near
@@ -272,14 +306,16 @@ the start and the end of the overlay cut-outs. The stamps of all other frames ar
 (plus each stamp's `offset`), and every cell whose digit is the same for times `± margin` around the prediction
 (i.e. unambiguous despite drift and jitter) contributes to the mean template of that digit. The tens of milliseconds
 and the seconds run through all digits within seconds, so every digit is learned even where a place (e.g. the
-millisecond units at a 40 ms frame step) hardly changes. Then `rounds` self-training passes re-learn the templates from
-all cells classified with correlation ≥ `minscore` and a lead ≥ `minmargin` over the next-best digit.
+millisecond units at a 40 ms frame step) hardly changes: a stamp's glyphs serve all its cells. Optionally, `rounds`
+self-training passes re-learn the templates from all cells classified with correlation ≥ `minscore` and a lead ≥
+`minmargin` over the next-best digit; off by default, because on short or noisy samples (e.g. the 25 calibration
+frames of an AAV file) they can lock in a confusion such as 8 → 6.
 
 Template matching (normalised cross-correlation of the cut-outs) needs no font definition and works for any
 inserter font, blurred or not, provided the overlay sits at a fixed position.
 """
 function vti_learn(ov::VTIOverlay, labels::AbstractDict; margin::Real=0.004, minscore::Real=0.8, minmargin::Real=0.1,
-                   rounds::Integer=2)
+                   rounds::Integer=0)
     length(labels) >= 2 || throw(ArgumentError("give the stamp of at least two frames"))
     fmt = ov.format
     tpred = _predict_times(ov.frames, labels)
@@ -289,8 +325,9 @@ function vti_learn(ov::VTIOverlay, labels::AbstractDict; margin::Real=0.004, min
         for i in eachindex(tpred)
             t = tpred[i] + s.offset
             d0, d1, d2 = _stamp_digits(t, s.pattern), _stamp_digits(t - margin, s.pattern), _stamp_digits(t + margin, s.pattern)
+            lead = _leading_zero_cells(s, d0)
             for c in eachindex(s.cells)
-                (s.pattern[c] == 'x' || d1[c] != d0[c] || d2[c] != d0[c]) && continue
+                (s.pattern[c] == 'x' || d1[c] != d0[c] || d2[c] != d0[c] || lead[c]) && continue
                 v = _cellvec(view(ov.data[j][c], :, i))
                 ch = d0[c]
                 haskey(acc, ch) ? (acc[ch] .+= v; cnt[ch] += 1) : (acc[ch] = copy(v); cnt[ch] = 1)
@@ -307,6 +344,7 @@ function vti_learn(ov::VTIOverlay, labels::AbstractDict; margin::Real=0.004, min
                 s.pattern[c] == 'x' && continue
                 v = _cellvec(view(ov.data[j][c], :, i))
                 ch, r, dm = _classify(v, glyphs[j])
+                s.blank_zeros && s.pattern[c] == 'f' && r < _BLANK_MAXSCORE && continue
                 (r >= minscore && dm >= minmargin) || continue
                 haskey(acc, ch) ? (acc[ch] .+= v; cnt[ch] += 1) : (acc[ch] = copy(v); cnt[ch] = 1)
             end
@@ -359,19 +397,28 @@ function vti_read(ov::VTIOverlay, tp::VTITemplates)
         base = NaN
         for (j, s) in enumerate(fmt.stamps)
             chars = Char[]; smin = Inf; mmin = Inf
+            leading = true; nf = count(==('f'), s.pattern); kf = 0
             for c in eachindex(s.cells)
                 if s.pattern[c] == 'x'
                     push!(chars, 'x'); continue
                 end
                 ch, r, dm = _classify(_cellvec(view(ov.data[j][c], :, i)), tp.glyphs[j])
+                if s.pattern[c] == 'f'
+                    kf += 1
+                    if s.blank_zeros && leading && kf < nf && r < _BLANK_MAXSCORE
+                        push!(chars, '0'); continue                  # suppressed leading zero
+                    end
+                    leading = false
+                end
                 push!(chars, ch); smin = min(smin, r); mmin = min(mmin, dm)
             end
+            isfinite(smin) || (smin = 1.0; mmin = 1.0)
             score[i, j] = smin; marg[i, j] = mmin
             dig(c) = String([chars[k] for k in eachindex(chars) if s.pattern[k] == c])
             hs, ms, ss, fs = dig('h'), dig('m'), dig('s'), dig('f')
             text[i, j] = (isempty(hs) ? "" : hs * ms * ss) * "." * fs
             all(isdigit, fs) || continue
-            frac = parse(Int, fs) / 10^length(fs)
+            frac = isempty(fs) ? 0.0 : parse(Int, fs) / 10^length(fs)
             if !isempty(hs)
                 all(isdigit, hs * ms * ss) || continue
                 h, m, sec = parse(Int, hs), parse(Int, ms), parse(Int, ss)

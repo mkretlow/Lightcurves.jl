@@ -166,6 +166,7 @@ adv_times
 adv_seconds
 qlz_decompress
 lagarith16_decompress
+aav_timebase
 ```
 
 ## Plot recipes (Plots.jl)
