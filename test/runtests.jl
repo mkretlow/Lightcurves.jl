@@ -370,6 +370,105 @@ end
     @test_throws ArgumentError sequence_photometry(k -> imgs[k], N, target0, refs0; track=:none)
 end
 
+@testset "video and VTI time stamps" begin
+    # 5×7 dot-matrix font, drawn 4 px per dot horizontally and 2 rows per dot vertically (as in a PAL frame)
+    font = Dict('0' => (".###.", "#...#", "#..##", "#.#.#", "##..#", "#...#", ".###."),
+                '1' => ("..#..", ".##..", "..#..", "..#..", "..#..", "..#..", ".###."),
+                '2' => (".###.", "#...#", "....#", "...#.", "..#..", ".#...", "#####"),
+                '3' => ("#####", "...#.", "..#..", "...#.", "....#", "#...#", ".###."),
+                '4' => ("...#.", "..##.", ".#.#.", "#..#.", "#####", "...#.", "...#."),
+                '5' => ("#####", "#....", "####.", "....#", "....#", "#...#", ".###."),
+                '6' => ("..##.", ".#...", "#....", "####.", "#...#", "#...#", ".###."),
+                '7' => ("#####", "#...#", "....#", "...#.", "..#..", "..#..", "..#.."),
+                '8' => (".###.", "#...#", "#...#", ".###.", "#...#", "#...#", ".###."),
+                '9' => (".###.", "#...#", "#...#", ".####", "....#", "...#.", ".##.."))
+    rng = MersenneTwister(7)
+    nx, ny = 200, 80
+    hmsx = (5, 27, 49, 71, 93, 115); fx = (5, 27, 49)
+    # draw digit d into rows of parity `par` (0: rows 1, 3, …; 1: rows 2, 4, …) of the 28-row cell at (x0, y0)
+    function draw!(img, d, x0, y0, par)
+        for (j, row) in enumerate(font[d]), (i, c) in enumerate(row)
+            c == '#' || continue
+            for y in (y0 + 4(j - 1) + par):2:(y0 + 4j - 1), x in (x0 + 4(i - 1)):(x0 + 4i - 2)
+                img[x, y] = 220
+            end
+        end
+    end
+    txt(t) = (s = floor(Int, t); ms = floor(Int, round((t - s) * 1000; digits=6));
+              (lpad(s ÷ 3600, 2, '0') * lpad(s ÷ 60 % 60, 2, '0') * lpad(s % 60, 2, '0'), lpad(ms, 3, '0')))
+    N = 400; P = 0.04001; t0 = 3600 * 22 + 60 * 13 + 14.429   # clock 2.5e-4 fast: the drift shows in 1 ms stamps
+    tf = [t0 + P * (k - 1) for k in 1:N]
+    tf[251:end] .+= P                       # one frame dropped before frame 251
+    tf = vcat(tf[1:300], tf[300], tf[301:end-1])   # frame 301 duplicates frame 300
+    shown = copy(tf)
+    lag = findfirst(k -> floor(tf[k]) > floor(tf[k-1]), 150:N) + 149
+    frames = Matrix{UInt8}[]
+    for k in 1:N
+        img = rand(rng, UInt8(10):UInt8(30), nx, ny)
+        h, msE = txt(shown[k]); _, msO = txt(shown[k] + 0.020)
+        k == lag && (h = txt(shown[k] - 1)[1])          # seconds digit lags at the change of second
+        for (c, x) in zip(h, hmsx); draw!(img, c, x, 41, 0); end
+        for (c, x) in zip(msE, fx); draw!(img, c, x + 130, 41, 0); end     # E stamp, top rows
+        for (c, x) in zip(msO, fx); draw!(img, c, x + 130, 5, 1); end      # O stamp, bottom rows
+        push!(frames, img)
+    end
+    fmt = VTIFormat([VTIStamp(vcat([(x, 41, 20, 28) for x in hmsx], [(x + 130, 41, 20, 28) for x in fx]), "hhmmssfff";
+                              rows=:top, field=1, name="E"),
+                     VTIStamp([(x + 130, 5, 20, 28) for x in fx], "fff"; rows=:bottom, field=2, offset=0.020, name="O")])
+    @test vti_cells(5, 41, 20, 28, 3; pitch=22) == [(5, 41, 20, 28), (27, 41, 20, 28), (49, 41, 20, 28)]
+    @test vti_cells(1, 1, 2, 2, 3; gaps=Dict(3 => 5))[3] == (10, 1, 2, 2)
+    @test_throws DimensionMismatch VTIStamp([(1, 1, 2, 2)], "hf")
+    @test_throws ArgumentError VTIStamp([(1, 1, 2, 2), (3, 1, 2, 2)], "hf")
+    @test_throws ArgumentError VTIFormat([VTIStamp([(1, 1, 2, 2)], "f")])
+    @test parse_vti_time("22:13:14.429") ≈ 22 * 3600 + 13 * 60 + 14.429
+    @test parse_vti_time("221314.5") ≈ 22 * 3600 + 13 * 60 + 14.5
+    @test vti_field_of(frames[1], (135, 41, 64, 28)).field === :top
+    @test vti_field_of(frames[1], (135, 5, 64, 28)).field === :bottom
+    @test count(==('#'), vti_ascii(frames[1], (5, 41, 20, 28); rows=:top)) > 20
+    ov = VTIOverlay(fmt, N)
+    for k in 1:N; vti_extract!(ov, k, k, frames[k]); end
+    l1 = txt(tf[1]); l2 = txt(tf[N])
+    tp = vti_learn(ov, Dict(1 => "$(l1[1]).$(l1[2])", N => "$(l2[1]).$(l2[2])"))
+    @test all(g -> issubset('0':'9', keys(g)), tp.glyphs)
+    st = vti_read(ov, tp)
+    @test minimum(st.score) > 0.95
+    ok = [k != lag for k in 1:N]
+    @test all(abs.(st.t[ok, 1] .- [parse_vti_time(join(txt(t), '.')) for t in tf[ok]]) .< 1e-6)
+    @test all(abs.(st.t[ok, 2] .- [parse_vti_time(join(txt(t + 0.020), '.')) for t in tf[ok]]) .< 1e-6)   # O borrows hh:mm:ss from E
+    @test st.t[lag, 1] ≈ parse_vti_time(join(txt(tf[lag]), '.')) - 1
+    tb = vti_timebase(st.t[:, 1])
+    @test tb.flag[lag] === :second
+    @test tb.flag[251] === :dropped && tb.flag[301] === :duplicate
+    @test (251, :dropped, 1) in tb.events && (301, :duplicate, -1) in tb.events
+    @test tb.period ≈ P atol = 2e-6
+    @test tb.n[251] == 251 && tb.n[302] == 301
+    @test maximum(abs.(tb.t .- tf)) < 0.0015
+    f1, f2 = vti_field_times(tb)
+    @test all(f2 .- f1 .≈ tb.period / 2)
+    tb2 = vti_timebase(st.t[:, 2])
+    @test tb2.t0 - tb.t0 ≈ 0.020 atol = 0.001
+    @test video_fields(frames[1])[1] == frames[1][:, 1:2:end]
+    @test video_fields(frames[1]; first=:bottom)[1] == frames[1][:, 2:2:end]
+    @test_throws ArgumentError vti_format(:nonexistent)
+    @test length(vti_format(:tim10_720x576).stamps) == 2
+    # ffmpeg round trip (only where ffmpeg is installed): raw grey frames → AVI → VideoFile
+    if Sys.which("ffmpeg") !== nothing && Sys.which("ffprobe") !== nothing
+        mktempdir() do dir
+            raw = joinpath(dir, "f.gray"); avi = joinpath(dir, "f.avi")
+            open(raw, "w") do io; for k in 1:20; write(io, frames[k]); end; end
+            run(`ffmpeg -v error -y -f rawvideo -pix_fmt gray -s $(nx)x$(ny) -r 25 -i $raw -c:v rawvideo -pix_fmt gray $avi`)
+            v = VideoFile(avi)
+            @test (v.nx, v.ny, v.nframes) == (nx, ny, 20) && v.fps ≈ 25
+            @test read_frame(v, 1) == frames[1] && read_frame(v, 13) == frames[13]
+            seen = Int[]
+            foreach_frame((k, img) -> (push!(seen, k); @test img == frames[k]), v; frames=5:9)
+            @test seen == 5:9
+            ov2 = vti_extract(v, fmt; frames=1:20)
+            @test vti_read(ov2, tp).t[:, 1] ≈ st.t[1:20, 1]
+        end
+    end
+end
+
 @testset "recipes" begin
     pf = lightcurve_fit(t, y, P; σ=σ, order=2, groups=[ti < 365 ? "Y1" : "Y2" for ti in t], labels=["2024", "2025"])
     series = RecipesBase.apply_recipe(Dict{Symbol,Any}(), pf)

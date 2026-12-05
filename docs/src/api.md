@@ -130,6 +130,30 @@ running_median
 relative_flux
 ```
 
+## Analogue video and video time inserters (VTI)
+
+```@docs
+VideoFile
+foreach_frame
+read_frame
+video_fields
+VTIStamp
+VTIFormat
+vti_format
+vti_cells
+VTIOverlay
+vti_extract
+vti_extract!
+vti_ascii
+VTITemplates
+vti_learn
+vti_read
+parse_vti_time
+vti_field_of
+vti_timebase
+vti_field_times
+```
+
 ## Plot recipes (Plots.jl)
 
 `plot(fit::PeriodFit; cycles=1, errorbars=true, residuals=false)` draws the phased light curve in the style of the Minor

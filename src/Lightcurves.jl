@@ -56,6 +56,8 @@ include("fetch.jl")
 include("photometry.jl")
 include("catalogs.jl")
 include("sequence.jl")
+include("video.jl")
+include("vti.jl")
 include("recipes.jl")
 
 export gls, falc, falc_fit, spectral_window, frequency_grid, permutation_fap
@@ -73,6 +75,9 @@ export readfits, robust_stats, masterframe, calibrate, findstars, centroid, aper
        fwhm_estimate, match_offset, platematch
 export StarCatalog, fetch_catalog, propagate, standard_magnitude, VIZIER_MIRRORS, GAIA_TAP_SERVICES, DZA_GAIA_URL
 export SERFile, read_ser, ser_times, ser_seconds, sequence_photometry, running_median, relative_flux
+export VideoFile, foreach_frame, read_frame, video_fields
+export VTIStamp, VTIFormat, vti_format, vti_cells, VTIOverlay, vti_extract, vti_extract!, vti_ascii, VTITemplates, vti_learn,
+       vti_read, parse_vti_time, vti_field_of, vti_timebase, vti_field_times
 export periodogramplot, periodogramplot!, phasecurveplot, phasecurveplot!, splithalvesplot, splithalvesplot!,
        windowplot, windowplot!
 

@@ -97,5 +97,24 @@ no extra dependency.
   optionally smoothed by a [`running_median`](@ref) (transparency drifts without the references' scintillation noise).
   The result feeds Occultations.jl (`LightCurve`, timing and atmosphere fits).
 
+- **Analogue video with a video time inserter (VTI):** [`VideoFile`](@ref) decodes any recording ffmpeg reads (raw
+  AVI, Lagarith, HuffYUV, DV, MKV, …) through an external `ffmpeg` process and delivers 8-bit grey frames
+  ([`foreach_frame`](@ref) streams a whole recording in one pass, [`read_frame`](@ref) reads one frame);
+  [`video_fields`](@ref) splits interlaced frames into their two fields (20 ms PAL, 16.7 ms NTSC). The inserted times
+  are read from the overlay: the digit cells are described once per recording system ([`VTIStamp`](@ref),
+  [`VTIFormat`](@ref), [`vti_cells`](@ref)), cut out of every frame ([`vti_extract`](@ref)), and recognised by
+  normalised cross-correlation with glyph templates learned from the recording itself ([`vti_learn`](@ref)): the user
+  reads two stamps by eye, every other stamp is predicted by interpolation, and the cells whose digit is unambiguous
+  despite jitter (in practice the tens of milliseconds and the seconds, which run through all digits) give the
+  templates, refined by self-training. No font definition is needed. [`vti_read`](@ref) returns times, digits and a
+  quality per stamp. [`vti_timebase`](@ref) audits the stamps and fits the time base: isolated outliers (e.g.
+  second-roll-over errors, where the seconds digit lags), dropped and duplicated frames (steps of whole frame periods)
+  and a free frame period that absorbs the drift of the camera clock against GPS. [`vti_field_of`](@ref) tells which
+  field rows a stamp is drawn into, so the field ↔ stamp assignment is measured rather than assumed. Validated on the
+  430P/Scotti recording (TIM-10, 30016 PAL frames): the OCR agrees with an independent dot-matrix OCR on every
+  stamp, frame period 40.0014 ms, rms 0.28 ms. The stamps are the *inserted* times: their meaning relative to the
+  exposure (inserter convention) and the camera delay are applied with Occultations.jl (`video_time_correction`, from
+  the measurements of [Dangl2024](@citet) and the IOTA report form).
+
 Not included: PSF fitting, image alignment by resampling, cosmic-ray rejection, WCS handling (use the header WCS or
 [`platematch`](@ref)).
