@@ -127,8 +127,11 @@ no extra dependency.
   status entries (GPS satellites, almanac and fix status, gain, system time, errors), system and user metadata, and
   an index rebuilt from the frame markers when a recording was interrupted. Every frame carries its UTC
   mid-exposure time (ns since 2010-01-01, [`adv_times`](@ref), [`adv_seconds`](@ref)), so no OCR is needed;
-  [`video_lightcurve`](@ref)`(adv; target)` gives the light curve. The decoders are tested against ports of the
-  reference encoders, not yet against files written by OccuRec. Format version 1 is not supported.
+  [`video_lightcurve`](@ref)`(adv; target)` gives the light curve. Validated against files written by ADVCore itself
+  (all nine image layouts, both compressions: identical pixels, times and status entries; `test/data/adv/`) and on
+  real recordings: SharpCap/QHY174M-GPS and DVTI files (LAGARITH16 and raw; time stamps agree with the burned-in
+  start/end times to ≤ 1 ms) and two Tangra AAV exports. AAV exports of analogue video carry no UTC stamps (zeros):
+  their time is in the VTI overlay. Format version 1 is not supported.
 
 Not included: PSF fitting, image alignment by resampling, cosmic-ray rejection, WCS handling (use the header WCS or
 [`platematch`](@ref)).

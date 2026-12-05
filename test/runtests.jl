@@ -764,6 +764,22 @@ end
                              status; index=false)
         an = @test_logs (:warn,) match_mode = :any ADVFile(fni)
         @test an.nframes == 3 && read_adv(an, 3).image == star(3)
+        # reference files written by ADVCore itself (test/data/adv/README.md): every layout, QuickLZ and LAGARITH16
+        ref(x, y, k, mx) = UInt16((100 + ((x ÷ 8 + y ÷ 8) % 2) * 50 + (x == y ? 120 : 0) + (x % 5 == 0 ? 3 : 0) + 7k +
+                                   (x > 50 && y > 30 ? (3x + y) % 40 : 0)) % (mx + 1))
+        for (id, bpp) in ((1, 16), (2, 16), (3, 16), (5, 8), (6, 8), (7, 8), (8, 12), (9, 12), (10, 12))
+            ar = ADVFile(joinpath(pkgdir(Lightcurves), "test", "data", "adv", "layout$id.adv"))
+            okr = ar.nframes == 5 && ar.metadata["RECORDER-SOFTWARE"] == "mkadv test"
+            for k in 1:5
+                r = read_adv(ar, k)
+                st0 = 388_281_600 * 1_000_000_000 + 123_456_789 + 40_000_000 * (k - 1)
+                okr &= r.image == [ref(x - 1, y - 1, k - 1, (1 << bpp) - 1) for x in 1:64, y in 1:48]
+                okr &= r.utc == st0 + 20_000_000 && r.exposure ≈ 0.04 && r.status["SystemTime"] == st0 + 5_000_000
+                okr &= r.status["Gain"] == Float32(1.5 + k) && r.status["TrackedSatellites"] == 6 + k
+                okr &= (k == 3) == haskey(r.status, "Error")
+            end
+            @test okr
+        end
         write(joinpath(dir, "v1.adv"), vcat(reinterpret(UInt8, [htol(UInt32(0x46545346))]), UInt8[1], zeros(UInt8, 40)))
         @test_throws ArgumentError ADVFile(joinpath(dir, "v1.adv"))
         @test_throws ArgumentError ADVFile(joinpath(dir, "l1.adv")[1:end-4] * ".none")

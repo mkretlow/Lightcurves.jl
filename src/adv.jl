@@ -35,7 +35,8 @@ Header, index and metadata of an ADV file (format version 2, "FSTF" container). 
 `utc_accuracy` [s], `metadata` (system metadata: recorder, camera, observer, …), `user_metadata`, and the frame
 index of both streams.
 
-Read frames with [`read_adv`](@ref), times with [`adv_times`](@ref) / [`adv_seconds`](@ref), stream all frames with
+Files converted by Tangra from analogue video (AAV) can carry no UTC stamps (all zero): their time is in the VTI
+overlay of the images, to be read with [`vti_extract`](@ref)-style OCR. Read frames with [`read_adv`](@ref), times with [`adv_times`](@ref) / [`adv_seconds`](@ref), stream all frames with
 [`foreach_frame`](@ref), or get a light curve directly with [`video_lightcurve`](@ref). Format version 1 files
 (early ADVS/OccuRec) are not supported.
 """
@@ -121,8 +122,10 @@ function ADVFile(path::AbstractString)
             seek(io, idxoff)
             nis = Int(read(io, UInt8))
             offs = [read(io, UInt32) for _ in 1:nis]
+            # the index blocks follow each other; read them in sequence from the first one (some older writers,
+            # e.g. Tangra's AAV export of 2015, store the offset of the second block 3 bytes short)
+            seek(io, idxoff + offs[1])
             for j in 1:min(nis, ns)
-                seek(io, idxoff + offs[j])
                 index[j] = [(read(io, Int64), read(io, Int64), read(io, UInt32)) for _ in 1:read(io, UInt32)]
             end
         else
@@ -411,6 +414,8 @@ function adv_times(a::ADVFile; stream::Symbol=:main)
             push!(utc, read(io, Int64)); push!(ex, read(io, UInt32) * 1e-9)
         end
     end
+    !isempty(utc) && all(iszero, utc) && @warn "ADV file $(basename(a.path)) has no UTC time stamps (e.g. an AAV file " *
+        "converted by Tangra: the times are in the VTI overlay of the images; read them with the vti_* OCR functions)"
     return utc, ex
 end
 
@@ -457,6 +462,8 @@ function video_lightcurve(a::ADVFile; target, refs=(), frames::AbstractUnitRange
     end
     ph = sequence_photometry(getimg, length(frames), target, collect(refs); radii=radii, rin=rin, rout=rout, cr=cr,
                              gain=gain, track=tr, minflux=minflux)
+    all(iszero, utc) && @warn "video_lightcurve: $(basename(a.path)) has no UTC time stamps (AAV export?); t is meaningless, " *
+        "time the frames from their VTI overlay instead"
     day0 = DateTime(Dates.Date(_ADV_EPOCH + Millisecond(utc[1] ÷ 1_000_000)))
     t = (utc .- Dates.value(day0 - _ADV_EPOCH) * 1_000_000) ./ 1e9
     raw = ph.flux[:, aperture]
