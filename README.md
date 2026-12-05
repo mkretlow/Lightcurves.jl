@@ -58,6 +58,9 @@ Examples (own environment `examples/Project.toml` with Plots; outputs and figure
 example in `examples/` is also a page of the manual):
 - `examples/1486_marilyn_alcdef.jl`: ALCDEF light curves from alcdef.org, light-time correction from Horizons, FALC,
   `fit_period` (P = 4.5666 ± 0.0001 h vs LCDB 4.566 h), MPB-style plot.
+- `examples/vti_ocr_tutorial.jl`: synthetic interlaced video with a TIM-10-like overlay (needs ffmpeg): overlay
+  setup, glyph learning and OCR, time-base audit (dropped/duplicated frames, lagging digit, dropout), field-resolved
+  occultation light curve.
 
 ## Documentation, tests
 

@@ -148,6 +148,7 @@ end
     @test light_time_correct(2.46e6, 1.0) ≈ 2.46e6 - 499.004783836 / 86400
     @test mpc_to_V(20.0, "R") ≈ 20.4
     @test mpc_to_V(20.0, "Pw") ≈ 19.87
+    @test mpc_to_V(20.0, "Ao") ≈ 20.33 && mpc_to_V(20.0, "Ac") ≈ 19.95 && mpc_to_V(20.0, "Lg") ≈ 19.65
     @test_throws ArgumentError mpc_to_V(20.0, "Q")
     txt = """
     STARTMETADATA
@@ -555,6 +556,9 @@ end
     @test maximum(abs.(tb.t .- tf)) < 0.0015
     f1, f2 = vti_field_times(tb)
     @test all(f2 .- f1 .≈ tb.period / 2)
+    tg = [100.0 + 0.04k for k in 0:99]; tg[40] += 1.0; tg[60] += 483.01; tg[70] -= 60.0
+    tbg = vti_timebase(tg)
+    @test tbg.flag[40] === :second && tbg.flag[60] === :outlier && tbg.flag[70] === :minute
     tb2 = vti_timebase(st.t[:, 2])
     @test tb2.t0 - tb.t0 ≈ 0.020 atol = 0.001
     @test video_fields(frames[1])[1] == frames[1][:, 1:2:end]

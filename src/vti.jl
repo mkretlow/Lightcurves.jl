@@ -465,7 +465,7 @@ stamps of one field), and a linear time base fitted to it.
 1. Unreadable stamps (`NaN`) are skipped. The nominal frame period is `period` or the median step between consecutive
    readable frames.
 2. Isolated stamps that disagree with both neighbours, which agree with each other, are *outliers* (flag
-   `:second`, `:minute`, `:hour` for errors of whole roll-over units, as when an inserter's seconds digit lags at the
+   `:second`, `:minute`, `:hour` for an error of one roll-over unit, as when an inserter's seconds digit lags at the
    change of second, otherwise `:outlier`).
 3. Steps of whole periods between consecutive good stamps are *dropped frames* (`+j` periods, flag `:dropped` on the
    first frame after the gap) or *duplicated frames* (`-j`, flag `:duplicate`); other steps beyond `tol` are flagged
@@ -545,7 +545,7 @@ function vti_timebase(t::AbstractVector{<:Real}; period=nothing, tol::Real=0.004
             r = res[k]
             for (u, fl) in ((1.0, :second), (60.0, :minute), (3600.0, :hour), (86400.0, :day))
                 m = round(r / u)
-                if m != 0 && abs(r - m * u) <= tol + 2P
+                if abs(m) == 1 && abs(r - m * u) <= tol + 2P      # a roll-over lag is one unit; more is garbage
                     flag[k] = fl; break
                 end
             end

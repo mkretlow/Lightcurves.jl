@@ -1,0 +1,113 @@
+
+==============================================================================
+1. A synthetic recording (the truth)
+==============================================================================
+VideoFile("synthetic.avi", 320×240, 750 frames, ffv1, container 25.0 fps)
+truth: first stamp 21:47:58.763, camera period 0.040004 s, frame 400 dropped, frame 520 duplicated,
+       seconds digit lags in frame 607, stamps destroyed in frame 655,
+       occultation 21:48:11.108 + 0.137 s
+
+==============================================================================
+2. Describe the overlay: digit cells, sampled rows, field check
+==============================================================================
+seconds units digit of stamp E (cell (150, 201, 20, 28)), top-field rows only:
+...############.....
+...#############....
+###.............###.
+####...........####.
+###.............###.
+####...........#####
+....###########.....
+....###########.....
+###............####.
+###.............###.
+###.............###.
+###.............###.
+....############....
+....###########.....
+the same cell, all rows (the O stamp's field is blank here, so every second row is dark):
+...############.....
+....................
+...#############....
+....................
+###............####.
+....................
+####...........####.
+....................
+####............###.
+....................
+####...........#####
+....................
+....############....
+....................
+....############....
+....................
+###............####.
+....................
+###.............####
+....................
+####............###.
+....................
+####............####
+....................
+....############....
+....................
+...#############....
+....................
+vti_field_of: E milliseconds in the top rows (contrast 82 vs 6), O in the bottom rows (6 vs 82)
+format: E hhmmssfff (top rows, field 1); O fff (bottom rows, field 2)
+preset layouts for real inserters: tim10_720x576 (TIM-10), iota_vti_720x576 (IOTA-VTI)
+
+==============================================================================
+3. Learn the glyphs from two stamps read by eye, read every frame
+==============================================================================
+labels (read by eye on the first and last frame): Dict(750 => "21:48:28.725", 1 => "21:47:58.763")
+glyphs learned per stamp: ["0123456789", "0123456789"]
+frames read: 750; lowest cell correlation per frame: median 0.996, 1st percentile 0.990
+stamp E identical to the drawn stamp in 748 of 750 frames; differing: 607, 655
+  frame 607: read 214822.005  score 1.00 margin 0.27 (drawn with lagging seconds)
+  frame 655: read 215627.918  score 0.10 margin 0.01 (drawn destroyed by the dropout)
+
+==============================================================================
+4. Audit the time base (stamp E)
+==============================================================================
+events (frame, flag, steps): [(400, :dropped, 1), (520, :duplicate, -1), (607, :second, 0), (655, :outlier, 0)]
+flags: ok 746, dropped 1, duplicate 1, second 1, outlier 1
+period 0.0400036 s (truth 0.0400040), t0 21:47:58.762, rms 0.273 ms over 748 good stamps
+fitted time − true field-1 start: mean -0.498 ms, max |Δ| 0.664 ms (the stamps truncate to whole ms)
+stamp O: t0 − t0(E) = 20.000 ms (half a frame period: 20.002 ms)
+
+==============================================================================
+5. One pass: field-resolved light curve with the audited times
+==============================================================================
+1500 fields; normalised flux scatter 0.046
+fields with flux < 0.5: 7
+
+frame field  time (start of field)  flux   true visible fraction
+  308   1   21:48:11.043    1.055   1.000
+  308   2   21:48:11.063    1.018   1.000
+  309   1   21:48:11.083    1.067   1.000
+  309   2   21:48:11.103    0.272   0.218  (partial field)
+  310   1   21:48:11.123    0.007   0.000
+  310   2   21:48:11.143   -0.007   0.000
+  311   1   21:48:11.163   -0.042   0.000
+  311   2   21:48:11.183    0.042   0.000
+  312   1   21:48:11.203   -0.008   0.000
+  312   2   21:48:11.223    0.012   0.000
+  313   1   21:48:11.243    0.921   0.932  (partial field)
+  313   2   21:48:11.263    1.017   1.000
+  314   1   21:48:11.283    0.974   1.000
+
+disappearance in field 309/2: 21:48:11.103 + 20 ms × flux 0.272 = 21:48:11.109 (true 21:48:11.108, Δ = +0.6 ms)
+reappearance  in field 313/1: 21:48:11.243 + 20 ms × (1 − 0.921) = 21:48:11.245 (true 21:48:11.245, Δ = -0.2 ms)
+These are inserted (VTI) times: the inserter convention, the camera delay and a proper event fit with
+errors are the job of Occultations.jl (video_time_correction).
+
+first lines of the CSV (write_video_lightcurve):
+# light curve from Lightcurves.video_lightcurve: inserted (VTI) times, no camera/inserter correction
+# normalised-flux scatter 0.0465; time base: period 0.0400036 s, rms 0.27 ms, 4 events
+frame,field,t_sod,utc,flux,raw,sky,x,y,flag
+1,1,78478.7627,21:47:58.7627,1.01477,1053.04,19.00,160.300,75.800,ok
+1,2,78478.7827,21:47:58.7827,0.88900,924.28,21.00,160.394,75.323,ok
+
+figures: lightcurve.png, overlay.png, timebase.png

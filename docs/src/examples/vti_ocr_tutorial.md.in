@@ -1,0 +1,51 @@
+# Video time inserter: OCR, time-base audit, field-resolved light curve
+
+Script: [`examples/vti_ocr_tutorial.jl`](https://github.com/mkretlow/Lightcurves.jl/blob/main/examples/vti_ocr_tutorial.jl)
+(needs `ffmpeg`; no input data).
+
+Analogue occultation videos are timed by a video time inserter (VTI) that writes a GPS time into every field. This
+tutorial runs the whole chain on a synthetic recording whose truth is known, so every step can be checked. The
+video (320 × 240, 25 frames/s, two interlaced fields per frame, lossless FFV1) has a TIM-10-like overlay: the first
+field's stamp `hh:mm:ss.mmm` (E) in the top-field rows, the second field's milliseconds (O) in the bottom-field rows.
+It contains the defects that real recordings have:
+
+| injected | what the tools report |
+|---|---|
+| camera clock 1e-4 fast (P = 40.004 ms) | fitted period with its drift; residuals within the 1 ms truncation |
+| frame 400 never recorded | `:dropped` (+1 period) |
+| frame 520 repeated by the grabber | `:duplicate` (−1 period) |
+| seconds digit lagging at a change of second | the OCR reads it faithfully (score 1.00); the audit flags `:second` |
+| stamp destroyed by a dropout | low OCR score (0.10); `:outlier` |
+| star occulted for 0.137 s, starting inside a field | partial fields at both ends |
+
+Steps:
+
+1. **Overlay:** digit cells with [`vti_cells`](@ref), checked with [`vti_ascii`](@ref) (sampling the rows of one field
+   or all rows shows the interlace) and [`vti_field_of`](@ref) (which field each stamp is drawn into — the step where
+   a 20 ms error is easily made); a [`VTIFormat`](@ref) of two [`VTIStamp`](@ref)s. For real inserters, presets exist
+   for validated layouts ([`vti_format`](@ref)).
+2. **OCR:** [`vti_extract`](@ref) cuts the cells out of every frame in one pass, [`vti_learn`](@ref) learns the glyphs
+   from two stamps read by eye (first and last frame), [`vti_read`](@ref) reads every frame by template correlation.
+3. **Audit:** [`vti_timebase`](@ref) finds dropped and duplicated frames and bad stamps and fits a linear time base.
+   The sawtooth of the residuals is the stamps' truncation to whole milliseconds beating with the 4 µs per frame drift
+   of the camera clock; the fitted times agree with the true field starts to within 1 ms.
+4. **Light curve:** [`video_lightcurve`](@ref) measures both fields of every frame against a comparison star in the
+   same pass and attaches the audited times; [`write_video_lightcurve`](@ref) writes the CSV that Occultations.jl
+   reads. In the partial fields the flux is the visible fraction of the 20 ms exposure, which places the
+   disappearance and reappearance to better than a millisecond here (sharp events, no noise in time).
+
+The times are *inserted* times: the inserter's convention (start or end of the field), the camera delay and a proper
+event fit with errors belong to Occultations.jl.
+
+!!! note "Output"
+    The script is not run when the manual is built; output and figures of its last run:
+
+```text
+{{OUTPUT}}
+```
+
+![Overlay and digit cells](../assets/figures/vti_ocr_tutorial/overlay.png)
+
+![Time-base audit](../assets/figures/vti_ocr_tutorial/timebase.png)
+
+![Field-resolved light curve](../assets/figures/vti_ocr_tutorial/lightcurve.png)

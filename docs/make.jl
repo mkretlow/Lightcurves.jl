@@ -27,7 +27,8 @@ bib = CitationBibliography(joinpath(@__DIR__, "src", "refs.bib"); style=:authory
 makedocs(; sitename="Lightcurves.jl", modules=[Lightcurves], authors="Mike Kretlow",
          format=Documenter.HTML(; prettyurls=get(ENV, "CI", "false") == "true", edit_link="main", size_threshold=nothing),
          pages=["Home" => "index.md", "Methods" => "methods.md", "Data access" => "data.md",
-                "Examples" => ["(1486) Marilyn (ALCDEF)" => "examples/1486_marilyn_alcdef.md"],
+                "Examples" => ["Rotational light curves" => ["(1486) Marilyn (ALCDEF)" => "examples/1486_marilyn_alcdef.md"],
+                               "Occultation light curves" => ["VTI time stamps (synthetic video)" => "examples/vti_ocr_tutorial.md"]],
                 "API" => "api.md", "References" => "references.md"],
          plugins=[bib], checkdocs=:exports, warnonly=[:missing_docs])
 

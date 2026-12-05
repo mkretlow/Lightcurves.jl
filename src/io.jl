@@ -25,11 +25,12 @@ const MPC_BAND_TO_V = Dict{String,Float64}(
 """
     mpc_to_V(mag, band) -> V
 
-V magnitude from an MPC-reported magnitude with the band corrections [`MPC_BAND_TO_V`](@ref). Pan-STARRS bands
-reported as "Pg", "Pr", "Pw", … are mapped to "g", "r", "w", ….
+V magnitude from an MPC-reported magnitude with the band corrections [`MPC_BAND_TO_V`](@ref). Survey bands with an
+ADES prefix letter are mapped to the plain band: Pan-STARRS "Pg", "Pr", "Pw" → "g", "r", "w"; ATLAS "Ao", "Ac" →
+"o", "c"; LSST "Lg", "Lr", "Ly" → "g", "r", "y".
 """
 function mpc_to_V(mag::Real, band::AbstractString)
-    b = length(band) == 2 && band[1] == 'P' ? string(band[2]) : String(band)
+    b = length(band) == 2 && band[1] in ('P', 'A', 'L') ? string(band[2]) : String(band)
     haskey(MPC_BAND_TO_V, b) || throw(ArgumentError("no MPC V-band correction for band \"$band\""))
     return mag + MPC_BAND_TO_V[b]
 end
