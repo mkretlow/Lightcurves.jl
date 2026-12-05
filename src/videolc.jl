@@ -6,7 +6,8 @@
 """
     video_lightcurve(video, format; labels=nothing, templates=nothing, target, refs=(), frames=1:video.nframes,
                      first=:top, fields=true, radii=(3, 4, 5, 6), rin=10, rout=16, cr=4, gain=1, track=:auto,
-                     aperture=length(radii), window=251, tol=0.004, onframe=nothing, verbose=false) -> NamedTuple
+                     aperture=length(radii), window=251, tol=0.004, onframe=nothing, method=:aperture,
+                     psf=:first, psfr=nothing, neighbours=(), verbose=false) -> NamedTuple
 
 Light curve of a star in an analogue video timed by a video time inserter, in one pass over the recording
 ([`foreach_frame`](@ref)):
@@ -19,7 +20,8 @@ Light curve of a star in an analogue video timed by a video time inserter, in on
    the whole frame is measured. Photometry: [`sequence_photometry`](@ref) with the target and reference positions
    `target`, `refs` in the coordinates of the measured images (a field has half the rows of a frame). `track = :auto`
    centroids the target itself when there are no references (`:self`), else places it from the references (`:refs`,
-   right for an occultation by a faint body).
+   right for an occultation by a faint body). `method = :psf` (with `psf`, `psfr`, `neighbours`) measures by PSF
+   fits instead of apertures, see [`sequence_photometry`](@ref); `aperture` is then ignored.
 3. The flux of `radii[aperture]` is normalised by the reference stars ([`relative_flux`](@ref), reference sum smoothed
    over `window` points) or, without references, by a running median of the target itself over `window` points
    (e.g. 251 fields = 5 s PAL: removes transparency drifts, keeps events shorter than ~1 s).
@@ -38,7 +40,8 @@ function video_lightcurve(v::VideoFile, fmt::VTIFormat; labels=nothing, template
                           frames::AbstractUnitRange{<:Integer}=1:v.nframes, first::Symbol=:top, fields::Bool=true,
                           radii=(3.0, 4.0, 5.0, 6.0), rin=10.0, rout=16.0, cr=4, gain=1.0, track::Symbol=:auto,
                           aperture::Integer=length(radii), window::Integer=251, tol::Real=0.004, onframe=nothing,
-                          verbose::Bool=false)
+                          method::Symbol=:aperture, psf=:first, psfr=nothing, neighbours=(), verbose::Bool=false)
+    method === :psf && (aperture = 1)
     labels === nothing && templates === nothing && throw(ArgumentError("give `labels` (stamps read by eye) or `templates`"))
     1 <= aperture <= length(radii) || throw(ArgumentError("aperture must index radii"))
     s1 = fmt.stamps[1]
@@ -67,7 +70,7 @@ function video_lightcurve(v::VideoFile, fmt::VTIFormat; labels=nothing, template
     end
     getimg(_) = take!(ch)
     ph = sequence_photometry(getimg, nper * N, target, collect(refs); radii=radii, rin=rin, rout=rout, cr=cr, gain=gain,
-                             track=tr, verbose=verbose)
+                             track=tr, method=method, psf=psf, psfr=psfr, neighbours=neighbours, verbose=verbose)
     wait(producer)
     # time base
     tp = templates === nothing ? vti_learn(ov, labels) : templates

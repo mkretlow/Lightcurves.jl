@@ -52,7 +52,7 @@ g − r to Johnson V [Tonry2012](@cite).
 [HarrisLagerros2002](@cite). [`ellipsoid_amplitude`](@ref) is the light-curve amplitude of a triaxial ellipsoid at aspect
 angle θ (geometric scattering, zero phase angle) [Binzel1989](@cite).
 
-## CCD images and aperture photometry
+## CCD images, aperture and PSF photometry
 
 Basic routines for reducing one's own frames to light curves; images are matrices `img[x, y]` in FITS axis order with
 pixel centres at integer coordinates. [`readfits`](@ref) needs `using FITSIO` (package extension), everything else has
@@ -89,8 +89,29 @@ no extra dependency.
   958 stars), so DR4 magnitudes use the DR4 relations (V − RP in BP − RP, R − RP in G − RP); with them DR4 V − DR3 V
   = +0.007 mag (scatter 0.005), DR4 V − APASS V = +0.028 (0.024) and DR4 R − RefCat2 R = −0.007 mag (0.023).
 
-Not included: PSF fitting, image alignment by resampling, cosmic-ray rejection, WCS handling (use the header WCS or
-[`platematch`](@ref)).
+- **PSF photometry:** [`PSFModel`](@ref) is an analytic, unit-normalised profile, Moffat [Moffat1969](@cite) or
+  Gaussian, elliptical, optionally convolved with a trail ([`trailed`](@ref), for a moving object on sidereally
+  tracked frames, or trailed stars), integrated over the pixels by sub-pixel sampling. [`fit_psf`](@ref) fits its
+  shape (FWHM, ellipticity and angle, β, optionally the trail) jointly to several isolated, unsaturated stars of the
+  frame, with position and flux free per star and the sky from an annulus (weighted Levenberg–Marquardt).
+  [`psf_photometry`](@ref) then fits the fixed profile to a target: weights ``1/(σ_\mathrm{sky}^2 + m/g)`` make the
+  flux the optimal, PSF-weighted estimate [Stetson1987, Naylor1998](@cite); neighbours within the fitting radius
+  are fitted simultaneously (fluxes linear, positions by variable projection), so a blended star no longer dilutes the
+  target; with `fit_position = false` the fit is linear and stays well defined when the target vanishes. The flux is
+  the total flux (infinite aperture); [`enclosed_fraction`](@ref) and the empirical [`curve_of_growth`](@ref) give
+  aperture corrections and show whether the model's wings match the stars. On synthetic frames (elliptical Moffat,
+  FWHM 3.2 px, gain 2 e⁻/ADU, a sky-limited star with S/N ≈ 12) the PSF flux scatters ≈ 10 % less than the best
+  aperture (r ≈ FWHM) and its σ matches the scatter; the fit recovers FWHM, β, ellipticity and trail to a few per
+  cent (tests). On 20 dark-subtracted frames of a 0.41-m RC (390 Alma, 2026-10-12, FWHM 6–15 px from frame to
+  frame, PSF refitted per frame on 15 bright stars) the frame-to-frame scatter of 130 field stars relative to that
+  ensemble was 0.044 mag with PSF fits against 0.050 (aperture r = FWHM) and 0.060 mag (r = 1.5 FWHM) for stars
+  5–7 mag fainter than the ensemble, and equal for brighter ones; the fitted Moffat reproduced the measured curve of
+  growth to 0.01. [`sequence_photometry`](@ref) and [`video_lightcurve`](@ref) take `method = :psf` (PSF from the
+  reference stars of the first frame, or its FWHM refitted per frame, and blended `neighbours`).
+  Use it for faint targets and blends; for bright isolated stars a large aperture is as good and simpler.
+
+Not included: a PSF varying over the field and iterative crowded-field star subtraction (DAOPHOT/ALLSTAR), image
+alignment by resampling, cosmic-ray rejection, WCS handling (use the header WCS or [`platematch`](@ref)).
 
 ## Occultation light curves
 

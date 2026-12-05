@@ -370,6 +370,112 @@ end
     @test_throws ArgumentError sequence_photometry(k -> imgs[k], N, target0, refs0; track=:none)
 end
 
+@testset "PSF photometry" begin
+    @test_throws ArgumentError PSFModel(; profile=:airy)
+    @test_throws ArgumentError PSFModel(; beta=1.0)
+    @test_throws ArgumentError PSFModel(; ellipticity=1.0)
+    m = PSFModel(; fwhm=3.0, beta=2.5)
+    @test sum(m(i, j) for i in -40:40, j in -40:40) ≈ 1 atol = 2e-3
+    @test PSFModel(; fwhm=3.0, angle=200).angle == 20
+    # half-maximum radius: Moffat 1 − 2^((1−β)/β), Gaussian 1/2; numerical path (tiny ellipticity) agrees
+    @test enclosed_fraction(m, 1.5) ≈ 1 - 2^((1 - 2.5) / 2.5)
+    @test enclosed_fraction(PSFModel(; profile=:gaussian, fwhm=4.0), 2.0) ≈ 0.5
+    @test enclosed_fraction(PSFModel(; fwhm=3.0, beta=2.5, ellipticity=1e-9), 4.0) ≈ enclosed_fraction(m, 4.0) atol = 1e-4
+    @test enclosed_fraction(trailed(m, 6.0, 30.0), 60.0) ≈ 1 atol = 2e-3
+    @test occursin("trail=6.0", sprint(show, trailed(m, 6.0, 30.0)))
+    # synthetic field: elliptical Moffat, 16 stars over 3 decades of flux, gain 2 e⁻/ADU, read noise 5 ADU
+    rng = MersenneTwister(5)
+    truth = PSFModel(; fwhm=3.2, ellipticity=0.15, angle=30, beta=2.8)
+    gain = 2.0
+    noise!(img) = (img .+= randn(rng, size(img)) .* sqrt.(max.(img, 0) ./ gain .+ 25); img)
+    stars = vec([(25.3 + 40i + 3rand(rng), 25.7 + 40j + 3rand(rng)) for i in 0:3, j in 0:3])
+    fl = 10 .^ range(5, 3.5; length=length(stars))
+    clean = fill(100.0, 170, 170)
+    for (s, f) in zip(stars, fl); add_psf!(clean, truth, s..., f); end
+    img = noise!(copy(clean))
+    fp = fit_psf(img, stars; gain=gain, nmax=10)
+    @test length(fp.used) == 10 && fp.used == 1:10
+    @test isapprox(fp.psf.fwhm, 3.2; rtol=0.02) && isapprox(fp.psf.beta, 2.8; rtol=0.05)
+    @test isapprox(fp.psf.ellipticity, 0.15; atol=0.02) && isapprox(fp.psf.angle, 30; atol=3)
+    @test 0.8 < fp.chi2 < 1.3 && all(abs.(fp.flux ./ fl[1:10] .- 1) .< 0.02)
+    @test all(hypot.(fp.x .- first.(stars[1:10]), fp.y .- last.(stars[1:10])) .< 0.05)
+    g = fit_psf(img, stars; profile=:gaussian, fit_beta=false, fit_ellipticity=false, nmax=5, gain=gain)
+    @test g.psf.profile === :gaussian && g.psf.ellipticity == 0 && g.chi2 > fp.chi2
+    @test fit_psf(img, stars; saturation=2000.0, gain=gain).used[1] > 1          # brightest stars exceed 2000 ADU
+    @test_throws ErrorException fit_psf(img, [(2.0, 2.0)])
+    # faint star: unbiased, σ as predicted, smaller scatter than the best aperture (r ≈ FWHM)
+    x0, y0, F = 85.4, 85.6, 800.0
+    base = fill(100.0, 170, 170); add_psf!(base, truth, x0, y0, F)
+    pf = Float64[]; ps = Float64[]; af = Float64[]
+    for _ in 1:200
+        im = noise!(copy(base))
+        p = psf_photometry(im, x0, y0, fp.psf; gain=gain, fit_position=false)
+        push!(pf, p.flux); push!(ps, p.σflux)
+        push!(af, aperture(im, x0, y0; r=3.2, rin=10, rout=16, gain=gain).flux / enclosed_fraction(truth, 3.2))
+    end
+    @test mean(pf) ≈ F atol = 3std(pf) / sqrt(200) + 0.01F
+    @test mean(ps) ≈ std(pf) rtol = 0.15
+    @test std(pf) < 0.95std(af)
+    # free position
+    im = noise!(copy(base) .+ 0); add_psf!(im, truth, 40.2, 130.7, 2e4)
+    p = psf_photometry(im, 40.8, 130.1, fp.psf; gain=gain)
+    @test p.status === :ok && hypot(p.x - 40.2, p.y - 130.7) < 0.05 && isapprox(p.flux, 2e4; rtol=0.02) && 0.7 < p.chi2 < 1.4
+    @test psf_photometry(im, 42.7, 130.7, fp.psf; gain=gain, maxshift=1.0).status === :fixed
+    @test psf_photometry(im, -5.0, 10.0, fp.psf).status === :edge && isnan(psf_photometry(im, NaN, 1.0, fp.psf).flux)
+    # sky given, masked pixels
+    im[40, 131] = NaN
+    q = psf_photometry(im, 40.2, 130.7, fp.psf; gain=gain, fit_position=false, sky=(100.0, 5.0))
+    @test isapprox(q.flux, 2e4; rtol=0.02) && q.npix == p.npix - 1
+    # blended pair 3.6 px apart: the neighbour's light is not added to the target
+    bl = fill(100.0, 120, 120); add_psf!(bl, truth, 60, 60, 5000); add_psf!(bl, truth, 63.5, 61, 3000); noise!(bl)
+    b = psf_photometry(bl, 60.3, 59.8, fp.psf; gain=gain, neighbours=[(63.2, 61.3)])
+    @test isapprox(b.flux, 5000; atol=3b.σflux) && isapprox(b.nflux[1], 3000; atol=3b.nσflux[1])
+    @test hypot(b.nx[1] - 63.5, b.ny[1] - 61) < 0.2
+    @test psf_photometry(bl, 60.0, 60.0, fp.psf; gain=gain, fit_position=false).flux > 5600   # without: contaminated
+    # trailed source and trailed stars
+    tr = trailed(truth, 12.0, 20.0)
+    ti = fill(100.0, 120, 120); add_psf!(ti, tr, 60, 60, 2e4); noise!(ti)
+    t1 = psf_photometry(ti, 60.5, 60.2, tr; gain=gain)
+    t2 = psf_photometry(ti, 60.0, 60.0, truth; gain=gain, fit_position=false)
+    @test isapprox(t1.flux, 2e4; atol=3t1.σflux) && t1.chi2 < 1.4 && t2.chi2 > 10
+    ts = fill(100.0, 170, 170); for (s, f) in zip(stars, fl); add_psf!(ts, tr, s..., f); end; noise!(ts)
+    ft = fit_psf(ts, stars; gain=gain, nmax=6, psf0=trailed(PSFModel(; fwhm=3.0), 9.0, 30.0), fit_trail=true)
+    @test isapprox(ft.psf.trail, 12; rtol=0.03) && isapprox(ft.psf.trail_angle, 20; atol=1)
+    @test_throws ArgumentError fit_psf(ts, stars; fit_trail=true)
+    # curve of growth ↔ fitted PSF
+    cg = curve_of_growth(img, stars[1:8]; radii=1:1:12)
+    efr = [enclosed_fraction(fp.psf, r) / enclosed_fraction(fp.psf, 12) for r in 1:12]
+    @test cg.fraction[end] == 1 && maximum(abs.(cg.fraction[3:end] .- efr[3:end])) < 0.02
+    @test all(isnan, curve_of_growth(img, [(1.0, 1.0)]).fraction)
+
+    # occultation of a star with a blended neighbour (4 px): aperture photometry dilutes the drop, a PSF fit with the
+    # neighbour recovers it
+    N = 16
+    depth(k) = 6 <= k <= 9 ? 0.0 : 1.0
+    tgt = (50.0, 50.0); nbr = (54.0, 51.0); rfs = [(20.0, 25.0), (85.0, 30.0), (30.0, 85.0)]
+    seq = map(1:N) do k
+        dx, dy = 0.2k, -0.1k
+        im = fill(80.0, 110, 110)
+        add_psf!(im, truth, tgt[1] + dx, tgt[2] + dy, 6000depth(k)); add_psf!(im, truth, nbr[1] + dx, nbr[2] + dy, 4000)
+        for r in rfs; add_psf!(im, truth, r[1] + dx, r[2] + dy, 3e4); end
+        noise!(im)
+    end
+    occ = [6 <= k <= 9 for k in 1:N]
+    pa = sequence_photometry(k -> seq[k], N, tgt, rfs; radii=(5.0,), rin=10.0, rout=16.0, gain=gain)
+    pp = sequence_photometry(k -> seq[k], N, tgt, rfs; method=:psf, neighbours=[nbr], rin=10.0, rout=16.0, gain=gain)
+    pfr = sequence_photometry(k -> seq[k], N, tgt, rfs; method=:psf, psf=:frame, neighbours=[nbr], rin=10.0,
+                              rout=16.0, gain=gain)
+    ra, _ = relative_flux(pa; baseline=.!occ); rp, σp = relative_flux(pp; baseline=.!occ)
+    @test median(ra[occ]) > 0.2
+    @test abs(median(rp[occ])) < 0.05 && σp < 0.05
+    @test size(pp.flux) == (N, 1) && pp.psf isa PSFModel && isapprox(pp.psf.fwhm, 3.2; rtol=0.05) && pp.radii[1] ≈ 2pp.psf.fwhm
+    @test abs(median(relative_flux(pfr; baseline=.!occ)[1][occ])) < 0.05
+    pfix = sequence_photometry(k -> seq[k], N, tgt, rfs; method=:psf, psf=truth, neighbours=[nbr], gain=gain)
+    @test pfix.psf === truth
+    @test_throws ArgumentError sequence_photometry(k -> seq[k], N, tgt, rfs; method=:psf, psf=:each)
+    @test_throws ArgumentError sequence_photometry(k -> seq[k], N, tgt, rfs; method=:optimal)
+end
+
 @testset "video and VTI time stamps" begin
     # 5×7 dot-matrix font, drawn 4 px per dot horizontally and 2 rows per dot vertically (as in a PAL frame)
     font = Dict('0' => (".###.", "#...#", "#..##", "#.#.#", "##..#", "#...#", ".###."),

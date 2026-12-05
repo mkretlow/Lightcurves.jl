@@ -11,7 +11,7 @@ from the raw images to the physical quantities. The package covers three kinds o
   exposures of a digital camera, and timed by GPS: light curves and time bases for the event timing in
   [Occultations.jl](https://github.com/mkretlow/Occultations.jl).
 
-All three start from the same CCD reduction and aperture photometry, the same star catalogues and the same data
+All three start from the same CCD reduction and aperture or PSF photometry, the same star catalogues and the same data
 access. Version 0.1.0-DEV (rebuilt from scratch since November 2026). Light dependencies: the Julia standard library,
 RecipesBase, JSON and CodecZlib; FITS images with `using FITSIO` and Gaia DR4 tiles with `using Parquet2` (package
 extensions); video through an external `ffmpeg`. Phase dispersion minimisation (PDM) is in the separate package
@@ -21,7 +21,7 @@ AstroPDM.jl; light-curve inversion is planned for Russell.jl.
 
 | Step | Functions |
 |---|---|
-| images → magnitudes | [`masterframe`](@ref), [`calibrate`](@ref), [`findstars`](@ref), [`centroid`](@ref), [`aperture`](@ref), [`instrumental_magnitude`](@ref), [`platematch`](@ref) |
+| images → magnitudes | [`masterframe`](@ref), [`calibrate`](@ref), [`findstars`](@ref), [`centroid`](@ref), [`aperture`](@ref), [`instrumental_magnitude`](@ref), [`platematch`](@ref); PSF fits [`fit_psf`](@ref), [`psf_photometry`](@ref) |
 | comparison stars | [`fetch_catalog`](@ref) (Gaia DR3/DR4, ATLAS-RefCat2, APASS DR9, UCAC4), [`standard_magnitude`](@ref), [`propagate`](@ref) |
 | data from archives | [`fetch_mpc_photometry`](@ref), [`fetch_alcdef`](@ref), [`read_alcdef_archive`](@ref), [`lcdb_entry`](@ref), [`observing_geometry`](@ref) |
 | corrections | [`light_time_correct`](@ref), [`mpc_to_V`](@ref), [`reduced_magnitude`](@ref) |

@@ -106,6 +106,18 @@ match_offset
 platematch
 ```
 
+## PSF photometry
+
+```@docs
+PSFModel
+trailed
+fit_psf
+psf_photometry
+enclosed_fraction
+curve_of_growth
+add_psf!
+```
+
 ## Star catalogues
 
 ```@docs

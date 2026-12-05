@@ -107,7 +107,8 @@ ser_seconds(s::SERFile, t0::DateTime) = (s.ticks .- Dates.value(t0 - _SER_EPOCH)
 
 """
     sequence_photometry(getframe, n, target, refs; radii=(3, 4, 5, 6), rin=10, rout=16, cr=4, gain=1,
-                        track=:refs, frames=1:n, guess=nothing, minflux=0.5, verbose=false) -> NamedTuple
+                        track=:refs, frames=1:n, guess=nothing, minflux=0.5, method=:aperture, psf=:first,
+                        psfr=nothing, neighbours=(), verbose=false) -> NamedTuple
 
 Aperture photometry of a target and reference stars in a series of frames, e.g. a stellar occultation recorded as
 FITS files or as a SER video. `getframe(k)` returns the (calibrated) image `img[x, y]` of frame `k`; `target` and
@@ -124,14 +125,29 @@ an `N × 2` matrix of approximate shifts of each frame relative to the first, e.
 reference centroids then start at `refs .+ guess[k, :]`. Aperture photometry ([`aperture`](@ref)) with every radius
 in `radii` and the sky annulus `rin … rout`.
 
+With `method = :psf` the fluxes come from PSF fits ([`psf_photometry`](@ref), positions fixed, fitting radius
+`psfr`, default `max(3, 2·FWHM)`) instead of apertures: `psf = :first` fits a [`PSFModel`](@ref) to the reference
+stars (or to the target if there are none) on the first frame ([`fit_psf`](@ref)); `psf = :frame` refits its FWHM
+on every frame (seeing changes); or pass a `PSFModel`. `neighbours` are `(x, y)` first-frame positions of stars
+blended with the target; they move with the references and are fitted simultaneously, so their light does not
+dilute the target's (e.g. an occultation of a close pair, or an asteroid passing a star). The result then has a
+single "radius" column (`radii = [psfr]`) and the field `psf` (the last model used).
+
 Returns `(flux, σflux, rflux, rσ, sky, pos, rpos, radii)`: `flux[k, i]` of the target with radius `radii[i]`,
 `rflux[k, i, j]` of reference `j`, the target's sky level, positions `pos[k, :]` and `rpos[k, :, j]`. Combine them
 with [`relative_flux`](@ref).
 """
 function sequence_photometry(getframe, n::Integer, target, refs; radii=(3.0, 4.0, 5.0, 6.0), rin=10.0, rout=16.0,
-                             cr=4, gain=1.0, track::Symbol=:refs, frames=1:n, guess=nothing, minflux=0.5, verbose::Bool=false)
+                             cr=4, gain=1.0, track::Symbol=:refs, frames=1:n, guess=nothing, minflux=0.5,
+                             method::Symbol=:aperture, psf=:first, psfr=nothing, neighbours=(), verbose::Bool=false)
     track in (:refs, :self) || throw(ArgumentError("track must be :refs or :self"))
-    nr, nref, N = length(radii), length(refs), length(frames)
+    method in (:aperture, :psf) || throw(ArgumentError("method must be :aperture or :psf"))
+    usepsf = method === :psf
+    usepsf && !(psf isa PSFModel || psf in (:first, :frame)) && throw(ArgumentError("psf must be a PSFModel, :first or :frame"))
+    nbs = [(Float64(p[1]), Float64(p[2])) for p in neighbours]
+    curpsf = psf isa PSFModel ? psf : nothing
+    psfradius = NaN
+    nr, nref, N = usepsf ? 1 : length(radii), length(refs), length(frames)
     guess === nothing || size(guess, 1) == N || throw(DimensionMismatch("guess must have one row per frame"))
     flux = fill(NaN, N, nr); σf = fill(NaN, N, nr); sky = fill(NaN, N)
     rflux = fill(NaN, N, nr, nref); rσ = fill(NaN, N, nr, nref)
@@ -174,6 +190,28 @@ function sequence_photometry(getframe, n::Integer, target, refs; radii=(3.0, 4.0
             end
         end
         pos[ii, :] .= (tx, ty)
+        if usepsf
+            if curpsf === nothing || psf === :frame
+                fstars = nref > 0 ? [(c[1], c[2]) for c in cur] : [(tx, ty)]
+                curpsf = if curpsf === nothing
+                    fit_psf(img, fstars; gain=gain, isolation=0, rin=rin, rout=rout).psf
+                else
+                    _refit_fwhm(img, curpsf, fstars; gain=gain, rin=rin, rout=rout)
+                end
+            end
+            R = psfr === nothing ? max(3.0, 2curpsf.fwhm) + curpsf.trail / 2 : Float64(psfr)
+            ii == 1 && (psfradius = R)
+            a = psf_photometry(img, tx, ty, curpsf; r=R, rin=rin, rout=rout, gain=gain, fit_position=false,
+                               neighbours=[(p[1] + dx, p[2] + dy) for p in nbs])
+            flux[ii, 1] = a.flux; σf[ii, 1] = a.σflux; sky[ii] = a.sky
+            for j in 1:nref
+                b = psf_photometry(img, cur[j][1], cur[j][2], curpsf; r=R, rin=rin, rout=rout, gain=gain,
+                                   fit_position=false)
+                rflux[ii, 1, j] = b.flux; rσ[ii, 1, j] = b.σflux
+            end
+            verbose && ii % 200 == 0 && @printf("  frame %d/%d  shift (%.1f, %.1f)\n", ii, N, dx, dy)
+            continue
+        end
         for (ir, r) in enumerate(radii)
             a = aperture(img, tx, ty; r=r, rin=rin, rout=rout, gain=gain)
             flux[ii, ir] = a.flux; σf[ii, ir] = a.σflux
@@ -185,6 +223,8 @@ function sequence_photometry(getframe, n::Integer, target, refs; radii=(3.0, 4.0
         end
         verbose && ii % 200 == 0 && @printf("  frame %d/%d  shift (%.1f, %.1f)\n", ii, N, dx, dy)
     end
+    usepsf && return (flux=flux, σflux=σf, rflux=rflux, rσ=rσ, sky=sky, pos=pos, rpos=rpos, radii=[psfradius],
+                      psf=curpsf)
     return (flux=flux, σflux=σf, rflux=rflux, rσ=rσ, sky=sky, pos=pos, rpos=rpos, radii=collect(Float64, radii))
 end
 

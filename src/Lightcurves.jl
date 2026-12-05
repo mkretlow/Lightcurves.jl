@@ -20,8 +20,8 @@ phase curves and occultation light curves.
   JPL SBDB ([`fetch_sbdb`](@ref)), ALCDEF light curves ([`fetch_alcdef`](@ref)), LCDB ([`lcdb_entry`](@ref),
   [`fetch_lcdb_member`](@ref), [`read_lcdb_summary`](@ref)).
 - CCD images: reduction ([`masterframe`](@ref), [`calibrate`](@ref)), star detection ([`findstars`](@ref)), centroids,
-  aperture photometry ([`aperture`](@ref), [`instrumental_magnitude`](@ref)), FWHM, frame offsets and a simple plate
-  match ([`platematch`](@ref)); star catalogues for comparison stars (Gaia DR3/DR4, ATLAS-RefCat2, APASS DR9, UCAC4:
+  aperture photometry ([`aperture`](@ref), [`instrumental_magnitude`](@ref)), PSF photometry ([`fit_psf`](@ref),
+  [`psf_photometry`](@ref)), FWHM, frame offsets and a simple plate match ([`platematch`](@ref)); star catalogues for comparison stars (Gaia DR3/DR4, ATLAS-RefCat2, APASS DR9, UCAC4:
   [`fetch_catalog`](@ref), [`standard_magnitude`](@ref)); FITS reading ([`readfits`](@ref)) with `using FITSIO` (package extension); SER videos
   ([`SERFile`](@ref), [`read_ser`](@ref)) and differential photometry of frame series ([`sequence_photometry`](@ref)).
 - Occultation light curves from video: any video through ffmpeg ([`VideoFile`](@ref)), OCR of video time inserter
@@ -59,6 +59,7 @@ include("io.jl")
 include("periodfit.jl")
 include("fetch.jl")
 include("photometry.jl")
+include("psf.jl")
 include("catalogs.jl")
 include("sequence.jl")
 include("video.jl")
@@ -80,6 +81,7 @@ export fetch_mpc_observations, fetch_mpc_photometry, fetch_horizons_geometry, pa
        read_alcdef_archive
 export readfits, robust_stats, masterframe, calibrate, findstars, centroid, aperture, instrumental_magnitude,
        fwhm_estimate, match_offset, platematch
+export PSFModel, trailed, fit_psf, psf_photometry, enclosed_fraction, curve_of_growth, add_psf!
 export StarCatalog, fetch_catalog, propagate, standard_magnitude, VIZIER_MIRRORS, GAIA_TAP_SERVICES, DZA_GAIA_URL
 export SERFile, read_ser, ser_times, ser_seconds, sequence_photometry, running_median, relative_flux
 export VideoFile, foreach_frame, read_frame, video_fields

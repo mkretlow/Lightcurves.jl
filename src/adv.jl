@@ -442,17 +442,21 @@ end
 
 """
     video_lightcurve(adv::ADVFile; target, refs=(), frames=1:adv.nframes, radii=(3, 4, 5, 6), rin=10, rout=16, cr=4,
-                     gain=1, track=:auto, aperture=length(radii), window=251, minflux=0.5, times=nothing) -> NamedTuple
+                     gain=1, track=:auto, aperture=length(radii), window=251, minflux=0.5, times=nothing,
+                     method=:aperture, psf=:first, psfr=nothing, neighbours=()) -> NamedTuple
 
 Light curve from an ADV recording: the frames' own UTC time stamps (mid-exposure, GPS) instead of an OCR'd overlay,
 and the same photometry and normalisation as for VTI videos ([`video_lightcurve`](@ref)). Returns `(frame, t, utc,
 exposure, flux, σ, raw, sky, x, y, status, photometry)` with `t` in seconds of day of the first frame's UTC date.
 ADV time stamps are mid-exposure already: only the camera's own delay, if any, remains to be applied. For AAV files
-without UTC stamps pass `times` (seconds of day per frame), e.g. `aav_timebase(adv; labels).t`.
+without UTC stamps pass `times` (seconds of day per frame), e.g. `aav_timebase(adv; labels).t`. `method = :psf`
+(with `psf`, `psfr`, `neighbours`) uses PSF photometry, see [`sequence_photometry`](@ref).
 """
 function video_lightcurve(a::ADVFile; target, refs=(), frames::AbstractUnitRange{<:Integer}=1:a.nframes,
                           radii=(3.0, 4.0, 5.0, 6.0), rin=10.0, rout=16.0, cr=4, gain=1.0, track::Symbol=:auto,
-                          aperture::Integer=length(radii), window::Integer=251, minflux=0.5, times=nothing)
+                          aperture::Integer=length(radii), window::Integer=251, minflux=0.5, times=nothing,
+                          method::Symbol=:aperture, psf=:first, psfr=nothing, neighbours=())
+    method === :psf && (aperture = 1)
     tr = track === :auto ? (isempty(refs) ? :self : :refs) : track
     times === nothing || length(times) == length(frames) || throw(DimensionMismatch("one time per frame"))
     status = Vector{Dict{String,Any}}(undef, length(frames)); utc = zeros(Int64, length(frames)); ex = zeros(length(frames))
@@ -463,7 +467,8 @@ function video_lightcurve(a::ADVFile; target, refs=(), frames::AbstractUnitRange
         return Float64.(r.image)
     end
     ph = sequence_photometry(getimg, length(frames), target, collect(refs); radii=radii, rin=rin, rout=rout, cr=cr,
-                             gain=gain, track=tr, minflux=minflux)
+                             gain=gain, track=tr, minflux=minflux, method=method, psf=psf, psfr=psfr,
+                             neighbours=neighbours)
     if times !== nothing
         t = Float64.(times)
     else
