@@ -1,0 +1,49 @@
+# Drift scans: Broughton's events and 28P/Neujmin
+
+Script: [`examples/driftscan_examples.jl`](https://github.com/mkretlow/Lightcurves.jl/blob/main/examples/driftscan_examples.jl);
+data: [`examples/data/driftscan/`](https://github.com/mkretlow/Lightcurves.jl/tree/main/examples/data/driftscan).
+
+In a drift scan the telescope drive is off during one CCD exposure, so every star leaves a trail at the sidereal rate
+and an occultation appears as a gap in the target's trail [Broughton2014](@cite). The trail ends mark the shutter
+opening and closing (or, for cameras without a mechanical shutter, short tracking periods leave "star bumps" near
+both ends), so the position along the trail is a time scale.
+
+## Three of John Broughton's drift scans, compared with Scanalyzer
+
+John Broughton (Reedy Creek, Australia) developed the rigorous timing of drift scans and the program Scanalyzer;
+three of the profiles distributed with it are measured here: (21) Lutetia 2003-08-24, (110) Lydia 2005-04-03 and
+(585) Bilkis 2005-05-21. Each profile (a box along the levelled trail, exported from MaxIm DL) comes with the shutter
+times from an audio recording of the shutter and a time signal, and with four astrometric positions along the trail
+for the distortion correction ([`read_scanalyzer`](@ref)).
+
+[`driftscan_timing`](@ref) finds the trail ends and the event by itself (no positions given), filters the profile
+with Scanalyzer's own kernel, measures the four 50 % crossings by sub-pixel interpolation and converts them to time
+with the astrometric scale along the trail; the errors come from simulated drops in the unocculted part of the trail
+plus the shutter-time accuracy. The reference are Scanalyzer's measurements of the same profiles (Gaussian filter
+on): the positions agree to ≤ 0.10 px and the times to ≤ 0.034 s, within both programs' error estimates.
+[`driftscan_lightcurve`](@ref) turns each profile into a light curve with the PSF as an equivalent integration time,
+for a diffraction fit in Occultations.jl.
+
+!!! note "Output"
+    The script is not run when the manual is built; output and figures of its last run:
+
+```text
+{{OUTPUT}}
+```
+
+![Broughton's profiles: measured positions, zoom on the events with Scanalyzer's positions](../assets/figures/driftscan_examples/broughton_profiles.png)
+
+## From the image: 28P/Neujmin, 2022-02-08
+
+The whole chain from the image, on the drift scan of L. Buzzi and A. Aletti (Schiaparelli Observatory, Campo dei
+Fiori; SBIG STX-16803, one 40-s exposure with the drive off) of the occultation by comet 28P/Neujmin 1:
+[`find_trails`](@ref) detects 117 trails (pieces of a trail interrupted by a deep event are merged),
+[`drift_rate`](@ref) measures 6.379 ± 0.006 px/s from the half-maximum lengths of 32 complete, well-exposed trails
+(sidereal rate at this declination and scale: 6.373 px/s), [`trail_profile`](@ref) samples the target trail along
+its fitted line with local sky, and [`driftscan_timing`](@ref) measures the trail ends, the disappearance and the
+reappearance. The result agrees within its errors with an independent diffraction fit of the same profile.
+
+The image and the event times are part of a paper in preparation: the figure shows times relative to the exposure
+start, and the image is not distributed with the package.
+
+![28P/Neujmin 2022-02-08: the drift-scan exposure with the detected trails, the target trail, and its profile](../assets/figures/driftscan_examples/28P_driftscan.png)
