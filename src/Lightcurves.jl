@@ -63,6 +63,7 @@ include("photometry.jl")
 include("psf.jl")
 include("catalogs.jl")
 include("sequence.jl")
+include("driftscan.jl")
 include("video.jl")
 include("vti.jl")
 include("videolc.jl")
@@ -86,6 +87,8 @@ export readfits, robust_stats, masterframe, calibrate, findstars, centroid, aper
        fwhm_estimate, match_offset, platematch
 export PSFModel, trailed, fit_psf, psf_photometry, enclosed_fraction, curve_of_growth, add_psf!
 export StarCatalog, fetch_catalog, propagate, standard_magnitude, VIZIER_MIRRORS, GAIA_TAP_SERVICES, DZA_GAIA_URL
+export find_trails, trail_profile, drift_rate, read_scanalyzer, read_scanalyzer_export, write_scanalyzer, DriftScanTiming, driftscan_timing,
+       driftscan_lightcurve
 export SERFile, read_ser, ser_times, ser_seconds, sequence_photometry, running_median, relative_flux
 export VideoFile, foreach_frame, read_frame, video_fields
 export VTIStamp, VTIFormat, vti_format, vti_cells, VTIOverlay, vti_extract, vti_extract!, vti_ascii, VTITemplates, vti_learn,

@@ -550,6 +550,106 @@ end
     @test_throws ArgumentError sequence_photometry(k -> seq[k], N, tgt, rfs; method=:optimal)
 end
 
+@testset "drift scans" begin
+    local rng, render, stars, img, tr, p, pn, r, rb, dr, dr2, rw, ra, s, csv, rd, lc, it, rn, astro, xof
+    # synthetic drive-off exposure: stars drift along +x at v px/s for T s (Gaussian PSF, 3 % scintillation, Poisson
+    # noise), optional distortion x = ξ + k (ξ − cx)², star bumps (tracking pauses of 1.5 s at t = 4 and T − 5.5), and
+    # an occultation of star 1 (5 % residual light) over [tD, tR]
+    function render(rng; nx=420, ny=120, T=40.0, v=8.0, σ=1.3, stars, k=0.0, occ=(15.0, 17.5), bumps=false, sky=200.0)
+        img = fill(sky, nx, ny); cx = nx / 2; dt = 0.02
+        for (si, (x0, y0, F)) in enumerate(stars), t in 0:dt:T-dt
+            tt = t + dt / 2
+            τ = bumps ? (tt < 4 ? tt : tt < 5.5 ? 4.0 : tt < T - 5.5 ? tt - 1.5 : tt < T - 4 ? T - 7.0 : tt - 3.0) : tt
+            ξ = x0 + v * τ; x = ξ + k * (ξ - cx)^2
+            fl = F * dt * (1 + 0.03randn(rng))
+            si == 1 && occ !== nothing && occ[1] <= tt < occ[2] && (fl *= 0.05)
+            for j in max(1, floor(Int, y0 - 4σ)):min(ny, ceil(Int, y0 + 4σ)), i in max(1, floor(Int, x - 4σ)):min(nx, ceil(Int, x + 4σ))
+                img[i, j] += fl / (2π * σ^2) * exp(-((i - x)^2 + (j - y0)^2) / (2σ^2))
+            end
+        end
+        return img .+ sqrt.(img) .* randn(rng, nx, ny)
+    end
+    stars = [(40.0, 60.3, 3000.0), (20.0, 20.6, 6000.0), (60.0, 100.2, 4500.0), (70.0, 40.4, 4000.0)]
+    img = render(MersenneTwister(3); stars=stars)
+    tr = find_trails(img; minlength=100)
+    @test length(tr) == 4 && all(t -> !t.edge, tr) && all(t -> abs(t.angle) < 0.5, tr)
+    it = argmin([abs(t.y0 - 60.3) for t in tr])
+    @test isapprox(tr[it].length, 320; atol=15)                  # the occulted trail is one trail (pieces merged)
+    dr = drift_rate(img, tr, 40.0)
+    @test isapprox(dr.rate, 8.0; atol=4dr.rate_err + 0.02) && dr.ntrails == 4
+    p = trail_profile(img, tr[it]; extend=25)
+    @test length(p.s) == length(p.flux) == length(p.x) && maximum(abs.(p.y .- 60.3)) < 0.5
+    r = driftscan_timing(p.s, p.flux; t1=0.0, t2=40.0, accuracy=0.01)
+    @test r.event && r.mode === :ends && isapprox(r.depth, 0.05; atol=0.08)
+    @test abs(r.t[2] - 15.0) < 4r.terr[2] && abs(r.t[3] - 17.5) < 4r.terr[3] && 0.01 < r.terr[2] < 0.2
+    @test isapprox(r.duration, 2.5; atol=4r.duration_err) && isapprox(r.rate, 8.0; rtol=0.01)
+    @test r.t[1] == 0.0 && r.t[4] == 40.0 && occursin("DriftScanTiming", sprint(show, r))
+    @test driftscan_timing(p.s, p.flux; t1=0.0, t2=40.0, combine=:sum, accuracy=0.01).terr[2] > r.terr[2]
+    lc = driftscan_lightcurve(p.s, p.flux, r)
+    @test issorted(lc.t) && minimum(lc.t) > 0 && maximum(lc.t) < 40 && isapprox(median(lc.flux), 1; atol=0.05)
+    @test minimum(lc.flux) < 0.2 && 0 < lc.σ < 0.2 && isapprox(lc.box, sqrt(12) * r.edge_sigma / r.rate)
+    # given event and reference positions give the same result
+    rb = driftscan_timing(p.s, p.flux; t1=0.0, t2=40.0, event=(r.x[2], r.x[3]), refs=(r.x[1], r.x[4]))
+    @test isapprox(rb.t[2], r.t[2]; atol=0.02) && isapprox(rb.t[3], r.t[3]; atol=0.02)
+    # negative observation (no occultation)
+    pn = trail_profile(img, tr[argmin([abs(t.y0 - 20.6) for t in tr])]; extend=25)
+    rn = driftscan_timing(pn.s, pn.flux; t1=0.0, t2=40.0)
+    @test !rn.event && :no_event in rn.flags && isnan(rn.t[2]) && isnan(rn.duration)
+    # star bumps: the references are the bump centres (end of the first, start of the second tracking period)
+    img = render(MersenneTwister(5); stars=stars, bumps=true)
+    tr = find_trails(img; minlength=100); it = argmin([abs(t.y0 - 60.3) for t in tr])
+    p = trail_profile(img, tr[it]; extend=25)
+    rb = driftscan_timing(p.s, p.flux; t1=5.5, t2=40.0 - 5.5, mode=:bumps)
+    @test rb.mode === :bumps && abs(rb.t[2] - 15.0) < 4rb.terr[2] && abs(rb.t[3] - 17.5) < 4rb.terr[3]
+    # distortion: linear scale biased; the map from the trail lengths (trails covering different parts of the field:
+    # 25-s exposure, stars entering at different x) and astrometric positions remove most of it
+    stars = [(100.0, 100.3, 3000.0), (10.0, 20.6, 6000.0), (60.0, 180.2, 4500.0), (150.0, 40.4, 4000.0),
+             (190.0, 140.5, 5000.0), (30.0, 160.3, 4800.0), (130.0, 60.4, 5200.0), (210.0, 120.6, 4600.0), (80.0, 80.2, 5000.0)]
+    img = render(MersenneTwister(7); stars=stars, k=2e-4, T=25.0, occ=(10.0, 12.5), ny=200)
+    tr = find_trails(img; minlength=100); it = argmin([abs(t.y0 - 100.3) for t in tr])
+    p = trail_profile(img, tr[it]; extend=25)
+    r = driftscan_timing(p.s, p.flux; t1=0.0, t2=25.0)
+    dr2 = drift_rate(img, tr, 25.0; degree=2)
+    rw = driftscan_timing(p.s, p.flux; t1=0.0, t2=25.0, warp=dr2.warp.(p.x, p.y))
+    @test abs(r.t[2] - 10.0) > 0.2 && abs(rw.t[2] - 10.0) < abs(r.t[2] - 10.0) / 3 && length(dr2.slowness) == 3
+    # astrometric positions at the four features: "RA" ∝ ξ (sky coordinate along the drift), x from the distortion
+    xof(ξ) = ξ + 2e-4 * (ξ - 210)^2
+    astro = [(x=xof(ξ) - p.x[1] + p.s[1], ra=150 - ξ * 1e-3, dec=10.0) for ξ in (100.0, 100 + 8 * 10, 100 + 8 * 12.5, 300.0)]
+    ra = driftscan_timing(p.s, p.flux; t1=0.0, t2=25.0, astrometry=astro)
+    @test abs(ra.t[2] - 10.0) < max(4ra.terr[2], 0.1) && abs(ra.t[3] - 12.5) < max(4ra.terr[3], 0.1)
+    @test_throws ArgumentError driftscan_timing(p.s, p.flux; t1=0.0, t2=25.0, warp=p.s, astrometry=astro)
+    @test_throws ArgumentError driftscan_timing(p.s, p.flux; t1=0.0, t2=40.0, mode=:tdi)
+    # Scanalyzer files: write and read back, with astrometric lines
+    mktempdir() do dir
+        csv = joinpath(dir, "test.csv")
+        write_scanalyzer(csv, p.flux; date="2026-12-06", t1=3600.25, t2=3640.5)
+        open(replace(csv, ".csv" => ".txt"), "a") do io
+            println(io, "     X090.54  C2005 05 21.54708 16 08 45.83 -09 24 24.7          17.8 V      428")
+        end
+        rd = read_scanalyzer(csv)
+        @test rd.x == 0:length(p.flux)-1 && isapprox(rd.value, round.(p.flux; digits=2); atol=0.006)
+        @test rd.date == "2026-12-06" && rd.t1 ≈ 3600.25 && rd.t2 ≈ 3640.5 && rd.accuracy == 0.01
+        @test length(rd.astrometry) == 1 && rd.astrometry[1].x ≈ 90.54
+        @test isapprox(rd.astrometry[1].ra, 15 * (16 + 8 / 60 + 45.83 / 3600)) && isapprox(rd.astrometry[1].dec, -(9 + 24 / 60 + 24.7 / 3600))
+        # Scanalyzer's export file (Latin-1 "±")
+        ex = joinpath(dir, "test Export.csv")
+        open(ex, "w") do io
+            for l in ["#Scanalyzer drift-scan data", "#Event date UTC,2005-05-21",
+                      "#Camera exposure start,13:01:22.98\xb10.01,Pixel 35.15", "#Drift rate per second,5.547 pixels",
+                      "#Occultation disappearance,13:01:33.31\xb10.02,Pixel 92.47", "#Drift rate per second,5.566 pixels",
+                      "#Occultation reappearance,13:01:37.53\xb10.02,Pixel 115.92", "#Drift rate per second,5.550 pixels",
+                      "#Camera exposure end,13:01:53.24\xb10.01,Pixel 203.12", "#Occultation duration,4.21s",
+                      "#Gaussian filter,On", "#", "#Pixel,UTC,Intensity", "25,[13:01:21.151],2768", "26,[13:01:21.331],2771"]
+                write(io, codeunits(l)); write(io, "\r\n")
+            end
+        end
+        re = read_scanalyzer_export(ex)
+        @test re.date == "2005-05-21" && re.filter && re.x == [35.15, 92.47, 115.92, 203.12] && re.terr == [0.01, 0.02, 0.02, 0.01]
+        @test re.t[2] ≈ 13 * 3600 + 60 + 33.31 && re.rates == [5.547, 5.566, 5.550] && re.duration == 4.21
+        @test re.pixel == [25.0, 26.0] && re.utc[1] ≈ 13 * 3600 + 60 + 21.151 && re.intensity == [2768.0, 2771.0]
+    end
+end
+
 @testset "video and VTI time stamps" begin
     # 5×7 dot-matrix font, drawn 4 px per dot horizontally and 2 rows per dot vertically (as in a PAL frame)
     font = Dict('0' => (".###.", "#...#", "#..##", "#.#.#", "##..#", "#...#", ".###."),

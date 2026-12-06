@@ -138,6 +138,7 @@ geometry are in Occultations.jl.
 | analogue video (AVI, …) with VTI | OCR of the overlay, audited time base | [`VideoFile`](@ref), [`vti_learn`](@ref), [`vti_read`](@ref), [`vti_timebase`](@ref), [`video_lightcurve`](@ref) |
 | ADV (OccuRec, ADVS, SharpCap, DVTI) | UTC mid-exposure in every frame | [`ADVFile`](@ref), [`read_adv`](@ref), [`adv_times`](@ref), [`video_lightcurve`](@ref) |
 | AAV export of integrated analogue video | VTI overlay of the calibration and data frames | [`aav_timebase`](@ref) |
+| drift scan (one CCD exposure, drive off or non-sidereal tracking) | shutter open/close or star bumps | [`find_trails`](@ref), [`trail_profile`](@ref), [`drift_rate`](@ref), [`driftscan_timing`](@ref) |
 
 - **Image sequences:** [`SERFile`](@ref) / [`read_ser`](@ref) read SER videos (format v3) with the per-frame UTC
   timestamps of the trailer ([`ser_times`](@ref), [`ser_seconds`](@ref) at 100-ns resolution). [`sequence_photometry`](@ref)
@@ -191,3 +192,27 @@ geometry are in Occultations.jl.
   slots; leading zeros are blank, `blank_zeros`). On the 2007 JK43 recording from Sabadell (WAT-910HX ×4, 9375
   blocks, 25 min): P = 39.99999 ± 0.00003 ms from 121 changes of second (rms 5 ms); the times differ from those of
   Tangra (user-entered timestamps, delay correction applied) by a constant −0.100 s on all 9371 frames.
+
+
+**Drift scans.** With the drive off (or tracking at a non-sidereal rate) every star trails across one CCD exposure,
+and the occultation is a gap in the target's trail, timed by the position along the trail [Broughton2014](@cite).
+[`find_trails`](@ref) detects the trails (pieces of a trail split by a deep event are merged), [`trail_profile`](@ref)
+samples a profile along the fitted trail line with local sky (no image rotation needed), and [`drift_rate`](@ref)
+gives the rate from the half-maximum lengths of the complete trails — the trail ends are the star positions at the
+start and the end of the exposure — and optionally a distortion map along the drift direction. [`driftscan_timing`](@ref)
+follows J. Broughton's Scanalyzer: the profile is smoothed (Gaussian, 0–2 passes), the trail ends or the star bumps
+(short tracking periods near both ends, for cameras without an audible shutter) and the disappearance and
+reappearance are measured at the 50 % level between local low and high levels by sub-pixel interpolation; times are
+proportional along the trail between the two reference features (linear, from the distortion map, or from
+astrometric positions along the trail), and the errors come from simulated drops of the measured depth and edge width
+in the unocculted part of the trail plus the reference-time accuracy. On synthetic images the measured times scatter
+as predicted (0.06 s rms at 8 px/s, PSF σ 1.3 px); on the 2022-02-08 drift scan of 28P/Neujmin by L. Buzzi and
+A. Aletti the drift rate (6.379 ± 0.006 px/s, 32 trails) and the times agree with the earlier diffraction fit within
+their errors. [`driftscan_lightcurve`](@ref) hands the profile to a diffraction fit (Occultations.jl) with the PSF as an
+equivalent box integration. Scanalyzer's CSV/TXT files and its result exports are read and written ([`read_scanalyzer`](@ref),
+[`read_scanalyzer_export`](@ref), [`write_scanalyzer`](@ref)); the default filter is Scanalyzer's own (the 5-point
+kernel 0.07, 0.24, 0.38, 0.24, 0.07, fitted to its exported profiles). On the five example profiles that come with
+Scanalyzer (Lutetia 2003, Tamara, Lydia and Bilkis 2005, Vesta 2006; measured in Scanalyzer 2026-12-06, filter on and
+off) the automatic measurement agrees with Scanalyzer's to ≤ 0.11 px for the trail ends, disappearances and
+reappearances and to ≤ 0.03 s in time, except the shallow (18 %) Vesta event (0.17–0.27 px, ≤ 0.07 s); the error
+estimates agree (0.03–0.07 s) except for Vesta, where the simulated drops give 0.3 s against Scanalyzer's 0.08 s.

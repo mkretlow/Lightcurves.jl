@@ -147,6 +147,20 @@ GAIA_TAP_SERVICES
 DZA_GAIA_URL
 ```
 
+## Drift scans (trailed images)
+
+```@docs
+find_trails
+trail_profile
+drift_rate
+driftscan_timing
+DriftScanTiming
+driftscan_lightcurve
+read_scanalyzer
+read_scanalyzer_export
+write_scanalyzer
+```
+
 ## Image sequences (occultations, SER videos)
 
 ```@docs

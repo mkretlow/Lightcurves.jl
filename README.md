@@ -6,7 +6,7 @@ trans-Neptunian objects), from the raw images to the physical quantities:
 - **Rotational light curves (RLC):** period search (GLS, FALC), period fit with errors, Fourier models, split-halves
   test, ALCDEF input/output, Minor Planet Bulletin plots.
 - **Phase curves:** reduced magnitudes, phase-curve fits with band offsets, albedo and diameter.
-- **Occultation light curves (OLC):** photometry of frame series, SER and ADV videos and analogue video timed by a
+- **Occultation light curves (OLC):** photometry of frame series, SER and ADV videos, drift scans and analogue video timed by a
   video time inserter (VTI OCR with an audited time base, IOTA-VTI and TIM-10 presets, AAV time base), one-pass
   `video_lightcurve`; the event timing and corrections are in Occultations.jl.
 - **Common ground:** CCD reduction, aperture and PSF photometry, star catalogues (Gaia DR3/DR4, ATLAS-RefCat2, APASS,
@@ -32,7 +32,7 @@ through an external `ffmpeg`); plots through Plots.jl recipes.
 | Star catalogues | `fetch_catalog` (Gaia DR3, ATLAS-RefCat2, APASS DR9, UCAC4 via VizieR; Gaia DR4 via TAP or DZA HEALPix tiles with `using Parquet2`; mirror fallback, cached) → `StarCatalog`; `propagate` (proper motions), `standard_magnitude` (Johnson V/R from Gaia or PS1 bands) |
 | CCD images | `masterframe`, `calibrate`, `findstars`, `centroid`, `aperture`, `instrumental_magnitude`, `fwhm_estimate`, `match_offset`, `platematch`, `robust_stats`; `readfits` with `using FITSIO` (package extension) |
 | PSF photometry | `PSFModel` (Moffat/Gaussian, elliptical, trailed), `fit_psf`, `psf_photometry` (optimal weighting, blended neighbours), `enclosed_fraction`, `curve_of_growth`, `add_psf!`; `sequence_photometry(…; method=:psf)` |
-| Occultation light curves | `SERFile`, `read_ser`, `sequence_photometry`, `relative_flux` (frame series, SER); `VideoFile`, `foreach_frame`, `video_fields` (any video via ffmpeg); `VTIFormat`, `vti_format` (`:tim10_720x576`, `:iota_vti_720x576`), `vti_learn`, `vti_read`, `vti_timebase`, `vti_field_of` (VTI OCR and time-base audit); `ADVFile`, `read_adv`, `adv_times` (ADV v2: QuickLZ, LAGARITH16); `aav_timebase` (AAV exports); `video_lightcurve`, `write_video_lightcurve` (one pass) |
+| Occultation light curves | `SERFile`, `read_ser`, `sequence_photometry`, `relative_flux` (frame series, SER); `VideoFile`, `foreach_frame`, `video_fields` (any video via ffmpeg); `VTIFormat`, `vti_format` (`:tim10_720x576`, `:iota_vti_720x576`), `vti_learn`, `vti_read`, `vti_timebase`, `vti_field_of` (VTI OCR and time-base audit); `ADVFile`, `read_adv`, `adv_times` (ADV v2: QuickLZ, LAGARITH16); `aav_timebase` (AAV exports); `video_lightcurve`, `write_video_lightcurve` (one pass); drift scans: `find_trails`, `trail_profile`, `drift_rate`, `driftscan_timing` (Scanalyzer method: trail ends or star bumps, 50 % crossings, distortion correction, simulated-drop errors), `driftscan_lightcurve`, `read_scanalyzer`, `write_scanalyzer` |
 | Plots (Plots.jl) | `plot(::PeriodFit)` (Minor Planet Bulletin style, optional residual panel), `plot(::Vector{ALCDEFBlock})`, `periodogramplot`, `phasecurveplot` (bands joint or per band), `splithalvesplot`, `windowplot` |
 
 Phase dispersion minimisation (PDM): see the separate package AstroPDM.jl.
