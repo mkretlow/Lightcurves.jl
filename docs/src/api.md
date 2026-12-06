@@ -34,6 +34,23 @@ fit_phase_curve
 ps1_to_V
 ```
 
+### Phase functions and the opposition surge
+
+```@docs
+PhaseFunction
+LinearPhase
+ExpLinearPhase
+ShevchenkoPhase
+HGPhase
+phase_function
+fit_phase_model
+PhaseFit
+rotation_sigma
+apparitions
+photometry_groups
+phasemodelplot
+```
+
 ## Physical quantities
 
 ```@docs
@@ -191,6 +208,7 @@ periodogramplot
 periodogramplot!
 phasecurveplot
 phasecurveplot!
+phasemodelplot!
 splithalvesplot
 splithalvesplot!
 windowplot

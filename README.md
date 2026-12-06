@@ -24,7 +24,7 @@ through an external `ffmpeg`); plots through Plots.jl recipes.
 |---|---|
 | Period search | `gls` (generalised Lomb–Scargle), `falc` / `falc_fit` (FALC Fourier-series scan with zero points per night/band), `frequency_grid`, `spectral_window`, `permutation_fap` |
 | Folded light curves | `fold`, `fourier_fit`, `split_halves` (split-halves plot test) |
-| Phase curves | `reduced_magnitude`, `fit_phase_curve` (linear phase curve with band offsets and σ clipping), `ps1_to_V` |
+| Phase curves | `reduced_magnitude`, `fit_phase_curve` (linear phase curve with band offsets and σ clipping), `ps1_to_V`; opposition surge: `LinearPhase`, `ExpLinearPhase`, `ShevchenkoPhase`, `HGPhase`, `fit_phase_model` (zero point and extra scatter per survey group, χ² profile of the width, BIC, bootstrap), `photometry_groups`, `apparitions`, `rotation_sigma`, `phasemodelplot` |
 | Physical quantities | `geometric_albedo`, `diameter`, `ellipsoid_amplitude` |
 | Period fit | `fit_period` (period free, error from χ² curvature, one zero point per session) → `PeriodFit`; `lightcurve_fit`, `fourier_order_scan`, `phase_ephemeris`, `residuals` |
 | Files | `read_alcdef`, `write_alcdef`, `alcdef_table` (ALCDEF v2.3), `read_cdr` (CdR / CourbRot), `mpc_to_V` (MPC band corrections), `light_time_correct` |

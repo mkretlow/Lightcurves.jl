@@ -116,6 +116,79 @@ end
     @test eV ≈ sqrt(0.0237^2 + 0.012^2)
 end
 
+@testset "phase functions and opposition surge" begin
+    local α, σ, σt, m, n, grp, zp, truth, rng, m0, fe, fl, fs, fc, flin, fz, fzp, flz, fsc, αa, ma, fh, jd, ph, pg, t5, Φ1, Φ2
+    # model values
+    @test phase_function(LinearPhase(), [0.0, 1.0], (H=5.0, beta=0.1)) ≈ [5.0, 5.1]
+    @test phase_function(ExpLinearPhase(), 0.0, (H=5.0, a=0.2, d=0.1, beta=0.1)) ≈ 4.8
+    @test phase_function(ShevchenkoPhase(), 1.0, (H=5.0, a=0.2, b=0.1)) ≈ 5.0 - 0.1 + 0.1
+    @test phase_function(HGPhase(), [0.0], (H=7.0, G=0.15))[1] ≈ 7.0
+    # H, G at α = 10°: Φ1 = exp(−3.33 tan(5°)^0.63), Φ2 = exp(−1.87 tan(5°)^1.22), computed by hand
+    t5 = tand(5.0); Φ1, Φ2 = exp(-3.33 * t5^0.63), exp(-1.87 * t5^1.22)
+    @test phase_function(HGPhase(), [10.0], (H=7.0, G=0.25))[1] ≈ 7.0 - 2.5log10(0.75Φ1 + 0.25Φ2)
+    @test rotation_sigma(0.2) ≈ 0.2 / (2sqrt(2))
+    # synthetic TNO: exp-linear surge a = 0.15 mag, d = 0.05°, β = 0.12 mag/deg; three surveys with zero points,
+    # one with unreported errors and extra scatter 0.05 mag
+    rng = MersenneTwister(42)
+    n = 600
+    α = vcat(0.01 .+ 1.2 .* rand(rng, n))
+    grp = rand(rng, ["A", "B", "C"], n)
+    zp = Dict("A" => 0.0, "B" => 0.35, "C" => -0.2)
+    σt = [g == "C" ? 0.08 : 0.05 for g in grp]
+    truth = (H=4.0, a=0.15, d=0.05, beta=0.12)
+    m = phase_function(ExpLinearPhase(), α, truth) .+ [zp[g] for g in grp] .+ σt .* randn(rng, n)
+    m[[7, 99]] .+= 1.5                                                     # two outliers
+    σ = [g == "C" ? 0.03 : 0.05 for g in grp]                             # C's errors underestimated
+    fe = fit_phase_model(ExpLinearPhase(), α, m; σ=σ, groups=grp, ref="A", extra=true, nboot=50,
+                         rng=MersenneTwister(1))
+    @test !fe.keep[7] && !fe.keep[99] && count(fe.keep) >= n - 6
+    @test isapprox(fe.params[:a], 0.15; atol=3fe.errors[:a] + 0.02) && isapprox(fe.params[:beta], 0.12; atol=0.02)
+    @test isapprox(fe.params[:H0], 3.85; atol=0.03) && fe.interval[1] < 0.05 < fe.interval[2]
+    @test isapprox(fe.offsets["B"], 0.35; atol=0.01) && isapprox(fe.offsets["C"], -0.2; atol=0.015)
+    @test isapprox(fe.extra["C"], sqrt(0.08^2 - 0.03^2); atol=0.015) && fe.extra["A"] < 0.03
+    @test 0.8 < fe.chi2_red < 1.2 && size(fe.boot) == (50, 4) && fe.boot_names == [:H, :a, :beta, :d]
+    # overestimated errors (×2 for A and B): scale = true finds the factors
+    fsc = fit_phase_model(ExpLinearPhase(), α, m; σ=σ .* [g == "C" ? 1.0 : 2.0 for g in grp], groups=grp, ref="A",
+                          scale=true)
+    @test isapprox(fsc.extra["A"], 0.5; atol=0.06) && isapprox(fsc.extra["C"], 0.08 / 0.03; rtol=0.15)
+    @test isapprox(fsc.params[:a], fe.params[:a]; atol=0.03)
+    @test_throws ArgumentError fit_phase_model(LinearPhase(), α, m; extra=true, scale=true)
+    @test isapprox(std(filter(isfinite, fe.boot[:, 2])), fe.errors[:a]; rtol=0.6)
+    fl = fit_phase_model(LinearPhase(), α, m; groups=grp, ref="A", like=fe)
+    @test fl.keep == fe.keep && fl.σeff == fe.σeff && fl.bic - fe.bic > 10       # the surge is significant
+    fs = fit_phase_model(ShevchenkoPhase(), α, m; groups=grp, ref="A", like=fe)
+    @test fs.params[:a] > 0 && fs.chi2 < fl.chi2
+    # the linear model on the same data agrees with fit_phase_curve
+    fc = fit_phase_curve(α, m; σ=σ, bands=grp, ref="A", clip=1e9)
+    flin = fit_phase_model(LinearPhase(), α, m; σ=σ, groups=grp, ref="A", clip=1e9)
+    @test flin.params[:H] ≈ fc.H && flin.params[:beta] ≈ fc.beta && flin.offsets["B"] ≈ fc.offsets["B"]
+    # no surge: a pinned at 0 (positive), unconstrained a consistent with 0 at fixed d; profile flat
+    m0 = phase_function(LinearPhase(), α, (H=4.0, beta=0.12)) .+ 0.05 .* randn(rng, n)
+    fz = fit_phase_model(ExpLinearPhase(), α, m0; σ=fill(0.05, n), fixed=(d=0.05,), positive=false)
+    @test abs(fz.params[:a]) < 3fz.errors[:a] && fz.params[:d] == 0.05 && fz.profile === nothing
+    fzp = fit_phase_model(ExpLinearPhase(), α, m0; σ=fill(0.05, n))
+    # a free surge fit on surge-free data picks up noise at the smallest α; BIC prefers the linear model
+    flz = fit_phase_model(LinearPhase(), α, m0; like=fzp)
+    @test fzp.params[:a] >= 0 && fzp.bic > flz.bic
+    @test occursin("ExpLinearPhase", sprint(show, fzp))
+    # H, G recovery at asteroid phase angles
+    αa = range(1, 25; length=40)
+    ma = phase_function(HGPhase(), αa, (H=10.0, G=0.3)) .+ 0.01 .* randn(rng, 40)
+    fh = fit_phase_model(HGPhase(), αa, ma; σ=fill(0.01, 40))
+    @test isapprox(fh.params[:G], 0.3; atol=0.05) && isapprox(fh.params[:H], 10.0; atol=0.02)
+    @test_throws ArgumentError fit_phase_model(LinearPhase(), α, m; groups=grp, ref="Z")
+    @test_throws DimensionMismatch fit_phase_model(LinearPhase(), α, m[1:10])
+    # apparitions and MPC group selection
+    jd = [1.0, 2.0, 400.0, 3.0, 401.0, 900.0]
+    @test apparitions(jd) == [1, 1, 2, 1, 2, 3]
+    ph = (jd=collect(1.0:40.0), mag=vcat(round.(20 .+ 0.1 .* (1:20); digits=1), 20 .+ 0.0137 .* (1:20)),
+          band=vcat(fill("G", 20), fill("Pw", 20)), rmsmag=vcat(fill(NaN, 20), fill(0.1, 20)), stn=fill("F51", 40))
+    pg = photometry_groups(ph)
+    @test pg.use == vcat(falses(20), trues(20)) && pg.label[25] == "F51/Pw"
+    @test pg.table[findfirst(t -> t.label == "F51/G", pg.table)].frac_round == 1.0
+    @test !any(photometry_groups(ph; stations=["T08"]).use)
+end
+
 @testset "physical" begin
     p, ep = geometric_albedo(4.77, 506.0; H_err=0.06, D_err=10.0)
     @test p ≈ (1329 / 506)^2 * 10^(-0.4 * 4.77)

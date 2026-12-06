@@ -54,6 +54,7 @@ include("stats.jl")
 include("periodograms.jl")
 include("folding.jl")
 include("phasecurves.jl")
+include("phasefunctions.jl")
 include("physical.jl")
 include("io.jl")
 include("periodfit.jl")
@@ -71,6 +72,8 @@ include("recipes.jl")
 export gls, falc, falc_fit, spectral_window, frequency_grid, permutation_fap
 export fold, fourier_fit, split_halves
 export reduced_magnitude, fit_phase_curve, ps1_to_V
+export PhaseFunction, LinearPhase, ExpLinearPhase, ShevchenkoPhase, HGPhase, phase_function, PhaseFit,
+       fit_phase_model, rotation_sigma, apparitions, photometry_groups
 export geometric_albedo, diameter, ellipsoid_amplitude
 export chi2_cdf
 export PeriodFit, fit_period, lightcurve_fit, fourier_series, fourier_order_scan, phase_ephemeris, residuals
@@ -88,7 +91,8 @@ export VideoFile, foreach_frame, read_frame, video_fields
 export VTIStamp, VTIFormat, vti_format, vti_cells, VTIOverlay, vti_extract, vti_extract!, vti_ascii, VTITemplates, vti_learn,
        vti_read, parse_vti_time, vti_field_of, vti_timebase, vti_field_times, video_lightcurve, write_video_lightcurve
 export ADVFile, ADVLayout, read_adv, adv_times, adv_seconds, qlz_decompress, lagarith16_decompress, aav_timebase
-export periodogramplot, periodogramplot!, phasecurveplot, phasecurveplot!, splithalvesplot, splithalvesplot!,
+export periodogramplot, periodogramplot!, phasecurveplot, phasecurveplot!, phasemodelplot, phasemodelplot!,
+       splithalvesplot, splithalvesplot!,
        windowplot, windowplot!
 
 end # module

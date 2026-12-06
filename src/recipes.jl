@@ -186,6 +186,81 @@ H and β (`perband = true`; clipped points as crosses). Requires Plots.jl.
 end
 
 """
+    phasemodelplot(α, mred, fit; sets=nothing, compare=nothing, residuals=true)
+
+Phase curve with a fitted [`PhaseFunction`](@ref) ([`fit_phase_model`](@ref)): the points used (shifted by their
+group's zero point, error bars `fit.σeff`, one colour per group; `sets` = the `groups` labels of the fit — named
+differently because Plots reserves `groups`), clipped points as crosses, the model curve and,
+with `compare` (another `PhaseFit`, e.g. the linear model), its curve dashed; with `residuals = true` a lower panel
+with the residuals. Requires Plots.jl.
+"""
+@userplot PhaseModelPlot
+@recipe function f(p::PhaseModelPlot; sets=nothing, compare=nothing, residuals=true)
+    α, m, fit = p.args[1], p.args[2], p.args[3]
+    labels = sets === nothing ? fill("all", length(α)) : string.(collect(sets))
+    ug = unique(labels)
+    off = [get(fit.offsets, l, 0.0) for l in labels]
+    amax = 1.05maximum(α)
+    ag = range(0, amax; length=300)
+    framestyle --> :box
+    yflip := true
+    t = get(plotattributes, :title, "")
+    if residuals
+        layout := @layout [a{0.72h}; b]
+        size --> (900, 650)
+        title := permutedims([t, ""])
+        xlabel --> permutedims(["", "solar phase angle [deg]"])
+        ylabel --> permutedims(["reduced magnitude − zero point", "O − C [mag]"])
+    else
+        size --> (900, 500)
+        xlabel --> "solar phase angle [deg]"; ylabel --> "reduced magnitude − zero point"
+    end
+    legend --> :outertopright
+    link := :x
+    for (j, g) in enumerate(ug)
+        k = (labels .== g) .& fit.keep
+        @series begin
+            subplot := 1; seriestype := :scatter; markersize --> 3; markerstrokewidth --> 0.3
+            color := _PALETTE[mod1(j, length(_PALETTE))]; label := @sprintf("%s (%d)", g, count(k))
+            yerror := fit.σeff[k]
+            α[k], m[k] .- off[k]
+        end
+        if residuals
+            @series begin
+                subplot := 2; seriestype := :scatter; markersize --> 2.5; markerstrokewidth --> 0; label := ""
+                color := _PALETTE[mod1(j, length(_PALETTE))]
+                α[k], fit.residuals[k]
+            end
+        end
+    end
+    if any(.!fit.keep)
+        k = .!fit.keep
+        @series begin
+            subplot := 1; seriestype := :scatter; marker := :x; color := :gray50; label := "clipped"
+            α[k], m[k] .- off[k]
+        end
+    end
+    @series begin
+        subplot := 1; seriestype := :path; color := :black; linewidth --> 2
+        label := string(nameof(typeof(fit.model)))
+        collect(ag), phase_function(fit.model, collect(ag), fit.params)
+    end
+    if compare !== nothing
+        @series begin
+            subplot := 1; seriestype := :path; color := :black; linestyle := :dash; linewidth --> 1.5
+            label := string(nameof(typeof(compare.model)))
+            collect(ag), phase_function(compare.model, collect(ag), compare.params)
+        end
+    end
+    if residuals
+        @series begin
+            subplot := 2; seriestype := :hline; color := :black; label := ""
+            [0.0]
+        end
+    end
+end
+
+"""
     splithalvesplot(t, y, P; σ=nothing, nbins=10)
 
 Split-halves plot (Harris et al. 2014): the two halves of the light curve folded at `P` overlaid against the phase

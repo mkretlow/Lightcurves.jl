@@ -46,6 +46,17 @@ with one offset per band relative to a reference band, weighted least squares an
 appropriate for distant objects observed at small phase angles (α ≲ 2°). [`ps1_to_V`](@ref) converts Pan-STARRS1 r and
 g − r to Johnson V [Tonry2012](@cite).
 
+**Opposition surge.** [`fit_phase_model`](@ref) fits non-linear [`PhaseFunction`](@ref)s: the exponential-linear
+model ``m = H - a\,e^{-α/d} + βα`` ([`ExpLinearPhase`](@ref), surge amplitude `a`, width `d`) [Belskaya2000](@cite),
+Shevchenko's ``m = H - a/(1+α) + bα`` [Shevchenko1996](@cite) and the H, G system [Bowell1989](@cite) besides the linear
+one. Sparse survey photometry is combined with one zero point per group (station × reported band, optionally per
+apparition; [`photometry_groups`](@ref) rejects groups reported to 0.1 mag) and an extra scatter per group fitted so
+that each group's reduced χ² is 1 (unreported errors, rotation, calibration). For a fixed width or G the model is
+linear in the other parameters, so the fit is a weighted least-squares solve on a grid of `d` (or G) refined by
+golden-section search; the χ² profile shows how well the width is determined. Model comparison on the same points
+and errors (`like`) by BIC, and a bootstrap, decide whether a surge is detected: a free surge fit on surge-free data
+picks up the noise of the few points at the smallest phase angles.
+
 ## Physical quantities
 
 [`geometric_albedo`](@ref) and [`diameter`](@ref) use ``D = 1329\,\mathrm{km}\,p_V^{-1/2}\,10^{-H_V/5}``
