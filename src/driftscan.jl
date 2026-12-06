@@ -468,7 +468,7 @@ end
 """
     driftscan_timing(x, value; t1, t2, accuracy=0.0, mode=:ends, smooth=1, kernel=:scanalyzer, sigma=1.0, level=0.5,
                      refs=nothing, event=nothing, occulted=nothing, window=8, gap=nothing, warp=nothing,
-                     astrometry=nothing, nsim=40, combine=:quadrature) -> DriftScanTiming
+                     astrometry=nothing, nsim=40, combine=:quadrature, simulate=:event) -> DriftScanTiming
 
 Timing of an occultation on a drift-scan trail profile (`x` positions [px], `value`; e.g. [`trail_profile`](@ref)
 or [`read_scanalyzer`](@ref)), following Scanalyzer:
@@ -497,6 +497,9 @@ or [`read_scanalyzer`](@ref)), following Scanalyzer:
    positions in the unocculted part of the trail (and trail ends / bumps likewise), measured in the same way; the
    rms of the measured minus true positions is the position error of each feature. Time errors add the
    references' `accuracy` [s] (`combine = :quadrature`, or `:sum` as a plain sum, which is Scanalyzer's wording).
+   `simulate = :total` simulates complete drops to the background instead of drops of the measured depth: this
+   reproduces Scanalyzer's error estimates (checked on its five example profiles, 2026-12-06) but underestimates the
+   error of partial events — for the 18 % Vesta event of 2006-03-29, 0.07 s instead of 0.3 s.
 
 Time runs towards increasing `x`; reverse the profile for the opposite drift direction.
 """
@@ -504,8 +507,9 @@ function driftscan_timing(x::AbstractVector, value::AbstractVector; t1::Real, t2
                           mode::Symbol=:ends, smooth::Integer=1, kernel=:scanalyzer, sigma::Real=1.0, level::Real=0.5,
                           refs=nothing,
                           event=nothing, occulted=nothing, window::Integer=8, gap=nothing, warp=nothing,
-                          astrometry=nothing, nsim::Integer=40, combine::Symbol=:quadrature)
+                          astrometry=nothing, nsim::Integer=40, combine::Symbol=:quadrature, simulate::Symbol=:event)
     mode in (:ends, :bumps) || throw(ArgumentError("mode must be :ends or :bumps"))
+    simulate in (:event, :total) || throw(ArgumentError("simulate must be :event or :total"))
     combine in (:quadrature, :sum) || throw(ArgumentError("combine must be :quadrature or :sum"))
     n = length(value); length(x) == n || throw(DimensionMismatch("x and value differ in length"))
     kw = _kernel(kernel, sigma)
@@ -589,7 +593,7 @@ function driftscan_timing(x::AbstractVector, value::AbstractVector; t1::Real, t2
     end
     # error simulation: unocculted segments of the trail interior, simulated events of the measured depth and edge
     # width (length capped to fit the segments: only the local windows matter), consecutive positions
-    drop = has ? (plv - levD[1]) : 0.5(plv - bg0)
+    drop = simulate === :total ? (plv - bg0) : has ? (plv - levD[1]) : 0.5(plv - bg0)
     minlen = 2.0(g + window) + 2
     segs = has ? [lo_i:floor(Int, xD) - g - window, ceil(Int, xR) + g + window:hi_i] : [lo_i:hi_i]
     room = maximum(length.(segs))

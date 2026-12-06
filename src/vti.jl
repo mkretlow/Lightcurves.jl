@@ -267,6 +267,20 @@ end
 const _BLANK_MAXSCORE = 0.45
 
 # cells of the fraction that show suppressed leading zeros (blank) for a stamp with blank_zeros
+# cells whose digit is certainly the same over [t − margin, t + margin]: the stamp up to and including the cell must be
+# the same at both ends. Comparing the digit alone is not enough — a digit can run through all values and return within
+# the interval (the 0.1-ms digit over ±4 ms = ±40 units), which made vti_learn train wrong templates when the predicted
+# times were off by a few 0.1 ms (28P/Neujmin, Sposetti's IOTA-VTI video, 2026-12-06: 416 of 1214 stamps misread).
+function _stable_cells(s::VTIStamp, d0, d1, d2)
+    out = falses(length(s.cells)); same = true
+    for c in eachindex(s.cells)
+        s.pattern[c] == 'x' && continue
+        same &= d1[c] == d0[c] && d2[c] == d0[c]
+        out[c] = same
+    end
+    return out
+end
+
 function _leading_zero_cells(s::VTIStamp, digits)
     lead = falses(length(s.cells))
     s.blank_zeros || return lead
@@ -303,8 +317,10 @@ end
 Learn the digit glyphs of an inserter from the recording itself. `labels` maps frame numbers to the time shown by the
 first stamp, read by eye, e.g. `Dict(1 => "22:13:14.429", 30016 => "22:33:15.093")`: at least two frames, best near
 the start and the end of the overlay cut-outs. The stamps of all other frames are predicted by linear interpolation
-(plus each stamp's `offset`), and every cell whose digit is the same for times `± margin` around the prediction
-(i.e. unambiguous despite drift and jitter) contributes to the mean template of that digit. The tens of milliseconds
+(plus each stamp's `offset`), and every cell whose digit cannot change within `± margin` around the prediction
+(the stamp up to and including that cell is the same at both ends, i.e. unambiguous despite drift and jitter)
+contributes to the mean template of that digit; places finer than the margin (the 1-ms and 0.1-ms digits for 4 ms)
+are never used. The tens of milliseconds
 and the seconds run through all digits within seconds, so every digit is learned even where a place (e.g. the
 millisecond units at a 40 ms frame step) hardly changes: a stamp's glyphs serve all its cells. Optionally, `rounds`
 self-training passes re-learn the templates from all cells classified with correlation ≥ `minscore` and a lead ≥
@@ -326,8 +342,9 @@ function vti_learn(ov::VTIOverlay, labels::AbstractDict; margin::Real=0.004, min
             t = tpred[i] + s.offset
             d0, d1, d2 = _stamp_digits(t, s.pattern), _stamp_digits(t - margin, s.pattern), _stamp_digits(t + margin, s.pattern)
             lead = _leading_zero_cells(s, d0)
+            stable = _stable_cells(s, d0, d1, d2)
             for c in eachindex(s.cells)
-                (s.pattern[c] == 'x' || d1[c] != d0[c] || d2[c] != d0[c] || lead[c]) && continue
+                (!stable[c] || lead[c]) && continue
                 v = _cellvec(view(ov.data[j][c], :, i))
                 ch = d0[c]
                 haskey(acc, ch) ? (acc[ch] .+= v; cnt[ch] += 1) : (acc[ch] = copy(v); cnt[ch] = 1)

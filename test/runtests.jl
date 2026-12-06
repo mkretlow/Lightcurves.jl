@@ -551,7 +551,7 @@ end
 end
 
 @testset "drift scans" begin
-    local rng, render, stars, img, tr, p, pn, r, rb, dr, dr2, rw, ra, s, csv, rd, lc, it, rn, astro, xof
+    local rng, render, stars, img, tr, p, pn, r, rb, dr, dr2, rw, ra, s, csv, rd, lc, it, rn, astro, xof, pp, ig, rp1, rp2
     # synthetic drive-off exposure: stars drift along +x at v px/s for T s (Gaussian PSF, 3 % scintillation, Poisson
     # noise), optional distortion x = ξ + k (ξ − cx)², star bumps (tracking pauses of 1.5 s at t = 4 and T − 5.5), and
     # an occultation of star 1 (5 % residual light) over [tD, tR]
@@ -585,6 +585,13 @@ end
     @test isapprox(r.duration, 2.5; atol=4r.duration_err) && isapprox(r.rate, 8.0; rtol=0.01)
     @test r.t[1] == 0.0 && r.t[4] == 40.0 && occursin("DriftScanTiming", sprint(show, r))
     @test driftscan_timing(p.s, p.flux; t1=0.0, t2=40.0, combine=:sum, accuracy=0.01).terr[2] > r.terr[2]
+    # a partial event (40 % drop): a simulated total drop (Scanalyzer's recipe) underestimates the error
+    pp = p.flux .- 0.0                                       # copy, then partial depth: refill 35 % of the gap
+    ig = findall(i -> r.x[2] + 2 < p.s[i] < r.x[3] - 2, eachindex(p.s))
+    pp[ig] .= p.flux[ig] .+ 0.6 * median(p.flux[findall(i -> r.x[1] + 20 < p.s[i] < r.x[2] - 20, eachindex(p.s))])
+    rp1 = driftscan_timing(p.s, pp; t1=0.0, t2=40.0); rp2 = driftscan_timing(p.s, pp; t1=0.0, t2=40.0, simulate=:total)
+    @test rp1.t[2] == rp2.t[2] && rp2.terr[2] < rp1.terr[2]
+    @test_throws ArgumentError driftscan_timing(p.s, p.flux; t1=0.0, t2=40.0, simulate=:half)
     lc = driftscan_lightcurve(p.s, p.flux, r)
     @test issorted(lc.t) && minimum(lc.t) > 0 && maximum(lc.t) < 40 && isapprox(median(lc.flux), 1; atol=0.05)
     @test minimum(lc.flux) < 0.2 && 0 < lc.σ < 0.2 && isapprox(lc.box, sqrt(12) * r.edge_sigma / r.rate)
@@ -992,6 +999,57 @@ function write_adv_test(path, W, H, bpp, layouts, frames, status; byteorder="LIT
     put64!(smeta_pos[1], m1); put64!(smeta_pos[2], 0); put64!(ipos, ih); put64!(spos, sh)
     write(path, buf)
     return path
+end
+
+@testset "vti_learn with 0.1-ms fractions (IOTA-VTI ffff)" begin
+    # regression (28P/Neujmin 2022-02-08, Sposetti's video): with ±4 ms the 0.1-ms digit returns to the same value, so
+    # the old digit-only test accepted it; when the two hand-read labels lie 0.25 ms off the clock line, every predicted
+    # 0.1-ms digit is off by 2–3 and the fraction-only second stamp learned wrong glyphs (here 395 of 400 misread)
+    local font, draw4!, rng, N, P, t0, cells, cells2, truth, truth2, txt4, lab, fmt, ov, tp, st, s4
+    font = Dict('0' => (".###.", "#...#", "#..##", "#.#.#", "##..#", "#...#", ".###."),
+                '1' => ("..#..", ".##..", "..#..", "..#..", "..#..", "..#..", ".###."),
+                '2' => (".###.", "#...#", "....#", "...#.", "..#..", ".#...", "#####"),
+                '3' => ("#####", "...#.", "..#..", "...#.", "....#", "#...#", ".###."),
+                '4' => ("...#.", "..##.", ".#.#.", "#..#.", "#####", "...#.", "...#."),
+                '5' => ("#####", "#....", "####.", "....#", "....#", "#...#", ".###."),
+                '6' => ("..##.", ".#...", "#....", "####.", "#...#", "#...#", ".###."),
+                '7' => ("#####", "#...#", "....#", "...#.", "..#..", "..#..", "..#.."),
+                '8' => (".###.", "#...#", "#...#", ".###.", "#...#", "#...#", ".###."),
+                '9' => (".###.", "#...#", "#...#", ".####", "....#", "...#.", ".##.."))
+    function draw4!(img, d, x0, y0)
+        for (j, row) in enumerate(font[d]), (i, c) in enumerate(row)
+            c == '#' || continue
+            for y in (y0 + 4(j - 1)):(y0 + 4j - 1), x in (x0 + 4(i - 1)):(x0 + 4i - 2); img[x, y] = 220; end
+        end
+    end
+    rng = MersenneTwister(28); N = 300; P = 0.04; t0 = 3600 + 46 * 60 + 58.3497
+    cells = [(5 + 22(k - 1) + 8 * ((k > 2) + (k > 4) + (k > 6)), 5, 20, 28) for k in 1:10]
+    cells2 = [(5 + 22(k - 1), 45, 20, 28) for k in 1:4]
+    truth = [t0 + P * (k - 1) + 0.00002randn(rng) for k in 1:N]
+    truth2 = [t + 0.02 + 0.00002randn(rng) for t in truth]
+    truth[1] += 0.00025; truth[N] += 0.00025                     # the labelled stamps lie off the clock line
+    txt4(t) = (s = floor(Int, t); f = floor(Int, (t - s) * 10000 + 1e-6);
+               lpad(s ÷ 3600, 2, '0') * lpad(s ÷ 60 % 60, 2, '0') * lpad(s % 60, 2, '0') * lpad(f, 4, '0'))
+    lab(t) = (s = txt4(t); "$(s[1:2]):$(s[3:4]):$(s[5:6]).$(s[7:10])")
+    fmt = VTIFormat([VTIStamp(cells, "hhmmssffff"; rows=:all), VTIStamp(cells2, "ffff"; rows=:all, field=2, offset=0.020)])
+    ov = VTIOverlay(fmt, N)
+    for k in 1:N
+        img = zeros(270, 80)
+        for (c, cell) in zip(txt4(truth[k]), cells); draw4!(img, c, cell[1], cell[2]); end
+        for (c, cell) in zip(txt4(truth2[k])[7:10], cells2); draw4!(img, c, cell[1], cell[2]); end
+        bl = copy(img)                                           # analogue blur and noise
+        for y in 3:78, x in 3:268; bl[x, y] = sum(@view img[x-2:x+2, y-2:y+2]) / 25; end
+        vti_extract!(ov, k, k, UInt8.(clamp.(round.(20 .+ bl .+ 25 .* randn(rng, 270, 80)), 0, 255)))
+    end
+    tp = vti_learn(ov, Dict(1 => lab(truth[1]), N => lab(truth[N])))          # default margin 4 ms
+    st = vti_read(ov, tp)
+    @test all(abs.(st.t[:, 1] .- [parse_vti_time(lab(t)) for t in truth]) .< 1e-6)
+    @test all(abs.(st.t[:, 2] .- [parse_vti_time(lab(t)) for t in truth2]) .< 1e-6)
+    # the stability test itself: over ±4 ms the 1-ms and 0.1-ms places are never stable, the 10-ms place sometimes
+    s4 = VTIStamp(cells, "hhmmssffff")
+    stab = [Lightcurves._stable_cells(s4, Lightcurves._stamp_digits(t, s4.pattern), Lightcurves._stamp_digits(t - 0.004, s4.pattern),
+                                      Lightcurves._stamp_digits(t + 0.004, s4.pattern)) for t in t0 .+ (0:0.0137:2)]
+    @test !any(s -> s[9] || s[10], stab) && any(s -> s[8], stab) && all(s -> s[1], stab)
 end
 
 @testset "ADV files (format 2): container, layouts, QuickLZ, LAGARITH16" begin
