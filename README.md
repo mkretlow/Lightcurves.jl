@@ -5,7 +5,7 @@ trans-Neptunian objects), from the raw images to the physical quantities:
 
 - **Rotational light curves (RLC):** period search (GLS, FALC), period fit with errors, Fourier models, split-halves
   test, ALCDEF input/output, Minor Planet Bulletin plots.
-- **Phase curves:** reduced magnitudes, phase-curve fits with band offsets, albedo and diameter.
+- **Phase curves (PC):** reduced magnitudes, phase-curve fits with band offsets, albedo and diameter.
 - **Occultation light curves (OLC):** photometry of frame series, SER and ADV videos, drift scans and analogue video timed by a
   video time inserter (VTI OCR with an audited time base, IOTA-VTI and TIM-10 presets, AAV time base), one-pass
   `video_lightcurve`; the event timing and corrections are in Occultations.jl.
@@ -58,6 +58,9 @@ Examples (own environment `examples/Project.toml` with Plots; outputs and figure
 example in `examples/` is also a page of the manual):
 - `examples/1486_marilyn_alcdef.jl`: ALCDEF light curves from alcdef.org, light-time correction from Horizons, FALC,
   `fit_period` (P = 4.5666 ± 0.0001 h vs LCDB 4.566 h), MPB-style plot.
+- `examples/136108_haumea_rlc.jl`: four nights of CCD photometry of (136108) Haumea (GR40RC 2026, photometry table in
+  `examples/data/`): FALC and GLS, Fourier order, period with error (3.91542 ± 0.00013 h), period versus double
+  period (split halves, BIC with scaled errors), MPB-style plot.
 - `examples/vti_ocr_tutorial.jl`: synthetic interlaced video with a TIM-10-like overlay (needs ffmpeg): overlay
   setup, glyph learning and OCR, time-base audit (dropped/duplicated frames, lagging digit, dropout), field-resolved
   occultation light curve.

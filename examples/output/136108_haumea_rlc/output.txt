@@ -1,0 +1,51 @@
+
+==============================================================================
+1. Photometry: four nights, reduced magnitudes
+==============================================================================
+night        N  span [h]  median σ [mag]  α [°]
+2026-04-22   34    3.71      0.0174      0.56
+2026-04-23   26    3.08      0.0173      0.56
+2026-05-17   40    2.97      0.0220      0.70
+2026-05-18   35    3.00      0.0215      0.71
+135 frames, time span 26.2 d; reduced magnitudes m − 5 log10(rΔ), one zero point per night below
+
+==============================================================================
+2. Period search: FALC with one zero point per night, and GLS
+==============================================================================
+FALC (order 2), periods 2–12 h, 5231 frequencies; deepest minima:
+   P =  3.91562 h   χ²_red = 1.52
+   P =  3.89014 h   χ²_red = 2.12
+   P =  3.92787 h   χ²_red = 2.33
+   P =  3.94144 h   χ²_red = 2.35
+   P =  3.90223 h   χ²_red = 2.44
+   P =  3.63134 h   χ²_red = 2.55
+GLS (periods 1.5–12 h): maximum at 1.9576 h (power 0.806); at P/2 = 1.9578 h the power is 0.797 — a single sinusoid
+fits half the period of a double-peaked light curve
+
+==============================================================================
+3. Fourier order and the period with its error
+==============================================================================
+order 1: χ²_red 13.80, amplitude 0.023, BIC 1809.9
+order 2: χ²_red 1.52, amplitude 0.235, BIC 232.3
+order 3: χ²_red 1.54, amplitude 0.233, BIC 241.4
+order 4: χ²_red 1.52, amplitude 0.233, BIC 245.7
+order 5: χ²_red 1.53, amplitude 0.229, BIC 254.0
+PeriodFit((136108) Haumea: P = 0.163142 ± 0.000006 (3.91542 ± 0.00013 h), order 2, amplitude 0.234, χ²_red 1.50, 135 points, 4 groups)
+P = 3.91542 ± 0.00013 h, amplitude 0.23 mag; 160 rotations covered
+literature: 3.915341 ± 0.000005 h (Lellouch et al. 2010), 3.91531 ± 0.00005 h (Lockwood et al. 2014) → differences 0.6σ, 0.8σ
+
+==============================================================================
+4. Period or double period?
+==============================================================================
+phase coverage at P: largest gap 0.026 of a rotation
+2P = 7.8308 h with order 4: χ²_red 1.33 vs 1.50 at P (order 2); BIC 222.5 vs 228.8 (ΔBIC = +6.3, > 0 favours 2P)
+with the errors scaled by √χ²_red(P) = 1.23: ΔBIC = -2.4
+split halves at P : χ² =  120.1 for 10 bins, p = 0; with the errors scaled by √χ²_red(P): p = 5.5e-13
+split halves at 2P: χ² =   14.3 for  6 bins, p = 0.027; with the errors scaled by √χ²_red(P): p = 0.15
+At P the two halves of the rotation differ strongly (p = 0): the light curve is double-peaked and P is the full
+rotation, not a half. For the double period the evidence is weak: with the reported errors BIC favours 2P by 6.3,
+but these errors are too small (χ²_red = 1.50 at P); scaled to χ²_red = 1 the preference turns to -2.4, and the two
+halves of a 2P cycle differ only marginally (p = 0.027, 0.15 with the scaled errors). P is adopted — an elongated,
+fast-rotating body gives two maxima and two minima per rotation — in agreement with the literature.
+
+figures: nightly_lightcurves.png, periodograms.png, phased_lightcurve_mpb.png, split_halves.png

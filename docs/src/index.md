@@ -5,7 +5,7 @@ from the raw images to the physical quantities. The package covers three kinds o
 
 - **Rotational light curves (RLC):** brightness over hours to weeks, sparse (survey data, MPC) or dense (one or more
   nights with a telescope): rotation period, amplitude and shape constraints.
-- **Phase curves:** reduced magnitude against solar phase angle: absolute magnitude ``H``, phase slope, geometric
+- **Phase curves (PC):** reduced magnitude against solar phase angle: absolute magnitude ``H``, phase slope, geometric
   albedo and diameter.
 - **Occultation light curves (OLC):** the flux of a star occulted by a body, sampled at 20 ms (video fields) or the
   exposures of a digital camera, and timed by GPS: light curves and time bases for the event timing in
