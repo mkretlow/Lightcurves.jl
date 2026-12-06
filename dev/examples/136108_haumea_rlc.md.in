@@ -1,0 +1,38 @@
+# (136108) Haumea: rotation period from four nights
+
+Script: [`examples/136108_haumea_rlc.jl`](https://github.com/mkretlow/Lightcurves.jl/blob/main/examples/136108_haumea_rlc.jl);
+data: [`examples/data/136108_haumea_gr40rc.csv`](https://github.com/mkretlow/Lightcurves.jl/blob/main/examples/data/136108_haumea_gr40rc.csv).
+
+Four nights of the dwarf planet (136108) Haumea, April and May 2026, from a 0.41-m Ritchey–Chrétien with a QHY600M
+camera (clear filter, 360-s exposures; GR40RC, M. Kretlow), reduced with Lightcurves.jl: magnitudes tied to an
+ensemble of Gaia DR3 comparison stars in every frame, light-time corrected, reduced to unit distances. Haumea's
+rotation (≈ 3.9 h) is one of the fastest of all large bodies; its elongated shape gives a double-peaked light curve.
+
+The example shows the usual steps of a rotation-period analysis:
+
+- **Period search** with FALC ([`falc`](@ref), one zero point per night, so nightly calibration offsets do not
+  matter) and, for comparison, the generalised Lomb–Scargle periodogram ([`gls`](@ref)), which — fitting a single
+  sinusoid — finds half the period of a double-peaked light curve.
+- **Fourier order** by BIC ([`fourier_order_scan`](@ref)) and the **period with its error** from the χ² curvature
+  with the period free ([`fit_period`](@ref)); the 26-day span covers 160 rotations, so the period is determined to
+  ±0.5 s and agrees with the published values (Lellouch et al. 2010; Lockwood et al. 2014) within 1σ.
+- **Period or double period?** The split-halves test ([`split_halves`](@ref)) shows that the two halves of the
+  rotation differ (the light curve is double-peaked) while the halves of a double-period cycle agree within the
+  scatter once the errors are scaled to the fit; the BIC preference for 2P with the reported errors disappears with
+  realistic errors.
+- The result as a phased light curve in the style of the Minor Planet Bulletin (`plot(fit; residuals=true)`).
+
+!!! note "Output"
+    The script is not run when the manual is built; output and figures of its last run:
+
+```text
+{{OUTPUT}}
+```
+
+![Nightly light curves](../assets/figures/136108_haumea_rlc/nightly_lightcurves.png)
+
+![Periodograms](../assets/figures/136108_haumea_rlc/periodograms.png)
+
+![Phased light curve (MPB style)](../assets/figures/136108_haumea_rlc/phased_lightcurve_mpb.png)
+
+![Split halves at P and 2P](../assets/figures/136108_haumea_rlc/split_halves.png)
