@@ -28,7 +28,8 @@ makedocs(; sitename="Lightcurves.jl", modules=[Lightcurves], authors="Mike Kretl
          format=Documenter.HTML(; prettyurls=get(ENV, "CI", "false") == "true", edit_link="main", size_threshold=nothing),
          pages=["Home" => "index.md", "Methods" => "methods.md", "Data access" => "data.md",
                 "Examples" => ["Rotational light curves" => ["(1486) Marilyn (ALCDEF)" => "examples/1486_marilyn_alcdef.md"],
-                               "Occultation light curves" => ["VTI time stamps (synthetic video)" => "examples/vti_ocr_tutorial.md"]],
+                               "Occultation light curves" => ["VTI time stamps (synthetic video)" => "examples/vti_ocr_tutorial.md",
+                                                             "Drift scans (Broughton, 28P/Neujmin)" => "examples/driftscan_examples.md"]],
                 "API" => "api.md", "References" => "references.md"],
          plugins=[bib], checkdocs=:exports, warnonly=[:missing_docs])
 

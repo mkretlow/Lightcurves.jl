@@ -643,6 +643,12 @@ end
                 write(io, codeunits(l)); write(io, "\r\n")
             end
         end
+        bad = joinpath(dir, "bad.csv")                     # damaged pixel labels ("0" for 10, "00" for 100)
+        open(bad, "w") do io
+            for i in 0:150; println(io, i == 10 ? "0" : i == 100 ? "00" : string(i), ", ", 100 + i); end
+        end
+        rb2 = read_scanalyzer(bad)
+        @test rb2.repaired == 2 && rb2.x == 0:150 && rb2.value[11] == 110
         re = read_scanalyzer_export(ex)
         @test re.date == "2005-05-21" && re.filter && re.x == [35.15, 92.47, 115.92, 203.12] && re.terr == [0.01, 0.02, 0.02, 0.01]
         @test re.t[2] ≈ 13 * 3600 + 60 + 33.31 && re.rates == [5.547, 5.566, 5.550] && re.duration == 4.21

@@ -61,6 +61,9 @@ example in `examples/` is also a page of the manual):
 - `examples/vti_ocr_tutorial.jl`: synthetic interlaced video with a TIM-10-like overlay (needs ffmpeg): overlay
   setup, glyph learning and OCR, time-base audit (dropped/duplicated frames, lagging digit, dropout), field-resolved
   occultation light curve.
+- `examples/driftscan_examples.jl`: drift-scan timing of three of J. Broughton's events (Lutetia 2003, Lydia and
+  Bilkis 2005; his Scanalyzer example profiles in `examples/data/driftscan/`) compared with Scanalyzer; the manual
+  page also shows the image-to-profile chain on the 28P/Neujmin drift scan of 2022-02-08 (figure only).
 
 ## Documentation, tests
 

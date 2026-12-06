@@ -1,0 +1,41 @@
+
+==============================================================================
+1. Profiles and timing data
+==============================================================================
+(21) Lutetia, 2003-08-24    968 px; shutter open 09:02:35.520, close 09:05:16.800 (± 0.01 s); 4 astrometric positions at x = 74.35, 468.55, 489.21, 936.77
+   2 damaged pixel labels replaced by the row order
+(110) Lydia, 2005-04-03    1005 px; shutter open 09:16:20.610, close 09:19:52.290 (± 0.01 s); 4 astrometric positions at x = 91.13, 438.25, 531.94, 922.0
+(585) Bilkis, 2005-05-21    238 px; shutter open 13:01:22.980, close 13:01:53.240 (± 0.01 s); 4 astrometric positions at x = 32.21, 90.54, 116.08, 204.63
+
+==============================================================================
+2. Automatic measurement (Scanalyzer's filter, 50 % level, astrometric time scale)
+==============================================================================
+(21) Lutetia, 2003-08-24
+   trail start x =   74.61   disappearance x =  468.66   reappearance x =  489.55   trail end x =  935.73
+   D = 09:03:49.327 ± 0.068 s   R = 09:03:53.244 ± 0.068 s   duration 3.917 ± 0.086 s   (linear time scale: D 09:03:49.321, R 09:03:53.235)
+   drift 5.339 px/s, edge σ 1.17 px, occulted level 0.30 of the trail
+(110) Lydia, 2005-04-03
+   trail start x =   90.86   disappearance x =  436.55   reappearance x =  532.32   trail end x =  921.93
+   D = 09:17:48.550 ± 0.062 s   R = 09:18:13.031 ± 0.062 s   duration 24.481 ± 0.072 s   (linear time scale: D 09:17:48.659, R 09:18:13.052)
+   drift 3.926 px/s, edge σ 0.50 px, occulted level 0.10 of the trail
+(585) Bilkis, 2005-05-21
+   trail start x =   35.24   disappearance x =   92.46   reappearance x =  115.95   trail end x =  203.14
+   D = 13:01:33.298 ± 0.029 s   R = 13:01:37.496 ± 0.029 s   duration 4.198 ± 0.034 s   (linear time scale: D 13:01:33.292, R 13:01:37.525)
+   drift 5.549 px/s, edge σ 0.71 px, occulted level 0.02 of the trail
+
+==============================================================================
+3. Comparison with Scanalyzer (Lightcurves − Scanalyzer)
+==============================================================================
+event                       Δx start   Δx D   Δx R  Δx end     ΔD [s]   ΔR [s]   error ours / Scanalyzer [s]
+(21) Lutetia, 2003-08-24      +0.05  +0.10  +0.02   -0.06    +0.017   +0.014   0.068 / 0.05
+(110) Lydia, 2005-04-03       +0.06  -0.01  +0.07   +0.02    -0.020   +0.011   0.062 / 0.05
+(585) Bilkis, 2005-05-21      +0.09  -0.01  +0.03   +0.02    -0.012   -0.034   0.029 / 0.02
+
+==============================================================================
+4. Light curves for a diffraction fit (driftscan_lightcurve)
+==============================================================================
+(21) Lutetia, 2003-08-24    854 samples of 0.187 s, plateau scatter 0.087, PSF equivalent box 0.759 s
+(110) Lydia, 2005-04-03     828 samples of 0.255 s, plateau scatter 0.095, PSF equivalent box 0.441 s
+(585) Bilkis, 2005-05-21    164 samples of 0.180 s, plateau scatter 0.079, PSF equivalent box 0.441 s
+
+figures: broughton_profiles.png

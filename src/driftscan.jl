@@ -283,8 +283,9 @@ close, or the star-bump times) as `"hh:mm:ss.ss"`, their accuracy [s], and optio
 MPC 80-column format whose object name is `X<pixel>` (e.g. `X090.54`), measured near the trail start,
 disappearance, reappearance and trail end on an image with the same optics.
 
-Returns `(x, value, date, t1, t2, accuracy, astrometry)` with `t1`, `t2` in seconds of day (`NaN` without TXT) and
-`astrometry` a vector of `(x, ra, dec)` [deg].
+Returns `(x, value, date, t1, t2, accuracy, astrometry, repaired)` with `t1`, `t2` in seconds of day (`NaN` without
+TXT), `astrometry` a vector of `(x, ra, dec)` [deg], and `repaired` the number of damaged pixel labels replaced by the
+row order (MaxIm DL profiles are consecutive pixels; Scanalyzer's Lutetia example has "0" for 10 and "00" for 100).
 """
 function read_scanalyzer(csv::AbstractString; txt::AbstractString=replace(csv, r"\.[Cc][Ss][Vv]$" => ".txt"))
     x = Float64[]; v = Float64[]
@@ -294,6 +295,16 @@ function read_scanalyzer(csv::AbstractString; txt::AbstractString=replace(csv, r
         a, b = tryparse(Float64, strip(p[1])), tryparse(Float64, strip(p[2]))
         (a === nothing || b === nothing) && continue
         push!(x, a); push!(v, b)
+    end
+    # pixel labels: MaxIm DL profiles are consecutive pixels; isolated damaged labels (e.g. "0" for 10, "00" for 100 in
+    # Scanalyzer's Lutetia example) are replaced by the row order, as Scanalyzer does
+    repaired = 0
+    if length(x) > 2 && all(isinteger, x)
+        seqx = x[1] .+ (0:length(x)-1)
+        bad = count(x .!= seqx)
+        if 0 < bad <= max(2, length(x) ÷ 100)
+            repaired = bad; x = collect(Float64, seqx)
+        end
     end
     date = ""; t1 = t2 = NaN; acc = 0.0
     astro = NamedTuple{(:x, :ra, :dec),NTuple{3,Float64}}[]
@@ -312,7 +323,7 @@ function read_scanalyzer(csv::AbstractString; txt::AbstractString=replace(csv, r
             push!(astro, (x=parse(Float64, m[1]), ra=ra, dec=dec))
         end
     end
-    return (x=x, value=v, date=date, t1=t1, t2=t2, accuracy=acc, astrometry=astro)
+    return (x=x, value=v, date=date, t1=t1, t2=t2, accuracy=acc, astrometry=astro, repaired=repaired)
 end
 
 """
